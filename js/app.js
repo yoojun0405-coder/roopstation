@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '8 (2026-12-09)';
+const APP_VER = '9 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -733,41 +733,96 @@ function drawRoll() {
 }
 
 // ================= 내보내기 =================
-function wavName() {
+function fileName(ext) {
   const d = new Date(), pad = v => String(v).padStart(2, '0');
-  return `내루프_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.wav`;
+  return `내루프_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`;
 }
-async function shareWav() {
-  if (!S.tracks.length) return;
-  const btn = $('#shareBtn'); btn.disabled = true; btn.textContent = '만드는 중…';
-  try {
-    const blob = await mixWav();
-    const file = new File([blob], wavName(), { type: 'audio/wav' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: '내 루프' });
-      S.didExport = true; renderMission();
-    } else { toast('이 브라우저는 파일 공유를 지원하지 않아요. 저장하기를 써 주세요.'); }
-  } catch (e) {
-    if (e && e.name !== 'AbortError') toast('공유하지 못했어요. 저장하기를 써 주세요.');
-  } finally { btn.disabled = !S.tracks.length; btn.textContent = '📤 공유하기'; }
+let lameP = null;
+function loadLame() {
+  if (window.lamejs) return Promise.resolve();
+  if (!lameP) lameP = new Promise((ok, no) => {
+    const sc = document.createElement('script');
+    sc.src = 'js/vendor/lame.min.js?v=1';
+    sc.onload = () => ok(); sc.onerror = () => { lameP = null; no(new Error('MP3 변환기를 불러오지 못했어요. 인터넷 연결을 확인하거나 WAV로 저장해 주세요.')); };
+    document.head.appendChild(sc);
+  });
+  return lameP;
 }
-async function exportWav() {
-  if (!S.tracks.length) return;
-  const btn = $('#exportBtn'); btn.disabled = true; btn.textContent = '만드는 중…';
-  try {
-    const blob = await mixWav();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = wavName();
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast(`${+$('#repSel').value}바퀴짜리 WAV 파일을 저장했어요`);
-    S.didExport = true; renderMission();
-  } finally {
-    btn.disabled = !S.tracks.length; btn.textContent = '💾 WAV 파일로 저장';
+async function mp3Blob(d, sr, onProgress) {
+  await loadLame();
+  const enc = new lamejs.Mp3Encoder(1, sr, 160);
+  const parts = [], N = 1152;
+  for (let i = 0; i < d.length; i += N) {
+    const n = Math.min(N, d.length - i), b = new Int16Array(n);
+    for (let j = 0; j < n; j++) { const s = Math.max(-1, Math.min(1, d[i + j])); b[j] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+    const out = enc.encodeBuffer(b);
+    if (out.length) parts.push(new Uint8Array(out));
+    if ((i / N) % 300 === 299) { if (onProgress) onProgress(i / d.length); await new Promise(r => setTimeout(r)); }
   }
+  const last = enc.flush();
+  if (last.length) parts.push(new Uint8Array(last));
+  return new Blob(parts, { type: 'audio/mpeg' });
 }
-async function mixWav() {
+// 파일 만들기 → 저장 창 (휴대폰은 내려받기가 막히는 경우가 많아서 공유로도 저장할 수 있게 해요)
+let saved_ = null;
+async function makeFile() {
+  if (!S.tracks.length) return;
+  const btn = $('#exportBtn'), fmt = $('#fmtSel').value;
+  btn.disabled = true; btn.textContent = '소리 합치는 중…';
+  try {
+    const { data, sr } = await mixData();
+    let blob;
+    if (fmt === 'mp3') blob = await mp3Blob(data, sr, p => { btn.textContent = `MP3로 바꾸는 중… ${Math.round(p * 100)}%`; });
+    else blob = wavBlob(data, sr);
+    openSaveSheet(blob, fileName(fmt), data.length / sr, fmt);
+  } catch (e) {
+    toast((e && e.message) || '파일을 만들지 못했어요');
+  } finally { btn.disabled = !S.tracks.length; btn.textContent = '💾 파일 만들기'; }
+}
+function openSaveSheet(blob, name, sec, fmt) {
+  closeSaveSheet();
+  const file = new File([blob], name, { type: blob.type });
+  const url = URL.createObjectURL(blob);
+  saved_ = { file, url };
+  $('#savePreview').src = url;
+  const mb = blob.size / 1048576;
+  $('#saveInfo').textContent = `${name} · ${sec.toFixed(1)}초 · ${mb >= 1 ? mb.toFixed(1) + 'MB' : Math.round(blob.size / 1024) + 'KB'}`;
+  let canShare = false;
+  try { canShare = !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { canShare = false; }
+  $('#saveShare').hidden = !canShare;
+  const isAndroid = /Android/i.test(navigator.userAgent);
+  $('#saveHelp').textContent = isIOS
+    ? '📤 저장·공유를 누르고 "파일에 저장"을 고르면 파일 앱에 저장돼요. 카카오톡이나 메시지로 바로 보낼 수도 있어요.'
+    : isAndroid
+      ? '📤 저장·공유를 누르면 드라이브나 카카오톡 등으로 저장하거나 보낼 수 있어요. ⬇ 내려받기는 휴대폰의 "다운로드" 폴더에 저장돼요.'
+      : '⬇ 내려받기를 누르면 컴퓨터의 다운로드 폴더에 저장돼요.';
+  $('#saveModal').hidden = false;
+}
+function closeSaveSheet() {
+  $('#saveModal').hidden = true;
+  const p = $('#savePreview'); p.pause(); p.removeAttribute('src');
+  if (saved_) { const u = saved_.url; setTimeout(() => URL.revokeObjectURL(u), 60000); saved_ = null; }
+}
+$('#saveClose').addEventListener('click', closeSaveSheet);
+$('#saveShare').addEventListener('click', async () => {
+  if (!saved_) return;
+  try {
+    await navigator.share({ files: [saved_.file], title: '내 루프' });
+    S.didExport = true; renderMission(); toast('보냈어요');
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    toast('공유 창을 열지 못했어요. ⬇ 내려받기를 눌러 보세요.');
+  }
+});
+$('#saveDl').addEventListener('click', () => {
+  if (!saved_) return;
+  const a = document.createElement('a');
+  a.href = saved_.url; a.download = saved_.file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  S.didExport = true; renderMission();
+  toast('내려받기를 시작했어요. 다운로드 폴더를 확인해 주세요. 안 보이면 📤 저장·공유를 써 보세요.');
+});
+async function mixData() {
   await ensureAudio();
   const P = S.locked, reps = +$('#repSel').value;
   {
@@ -782,7 +837,7 @@ async function mixWav() {
       s.connect(g).connect(m); s.start(0);
     });
     const out = await oc.startRendering();
-    return wavBlob(out.getChannelData(0), P.sr);
+    return { data: out.getChannelData(0), sr: P.sr };
   }
 }
 function wavBlob(d, sr) {
@@ -922,7 +977,6 @@ function renderTracks() {
   $('#undoBtn').disabled = !S.undo.length;
   $('#clearBtn').disabled = !n;
   $('#exportBtn').disabled = !n;
-  $('#shareBtn').disabled = !n;
   // 층별 확인
   $('#layerView').hidden = n < 2;
   if (n >= 2) {
@@ -1252,9 +1306,7 @@ $('#libList').addEventListener('click', e => {
   if (a) libAdd(Synth.LIB.find(i => i.id === a.dataset.add));
 });
 $('#fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
-$('#exportBtn').addEventListener('click', exportWav);
-$('#shareBtn').addEventListener('click', shareWav);
-try { $('#shareBtn').hidden = !(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.wav', { type: 'audio/wav' })] })); } catch (e) { /* 공유 미지원 */ }
+$('#exportBtn').addEventListener('click', makeFile);
 
 // ================= 휴대폰 앱처럼 쓰기 =================
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

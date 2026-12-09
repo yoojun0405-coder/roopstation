@@ -294,3 +294,5 @@ body:not(.lvl-easy) .easy-only { display: none !important; }
 .kbvol { flex: 1 1 160px; }
 .tracks.compact .tk-wave, .tracks.compact .tk-ctl { display: none; }
 .tracks.compact .track { padding: 8px 10px; gap: 6px; }
+
+#savePreview { width: 100%; }

@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=8">
+<link rel="stylesheet" href="css/style.css?v=9">
 </head>
 <body>
 <header class="top">
@@ -267,8 +267,12 @@
           <option value="4" selected>4바퀴</option>
           <option value="8">8바퀴</option>
         </select>
-        <button type="button" class="btn small" id="exportBtn" disabled>💾 WAV 파일로 저장</button>
-        <button type="button" class="btn small" id="shareBtn" hidden disabled>📤 공유하기</button>
+        <label for="fmtSel" class="lbl-inline">형식</label>
+        <select id="fmtSel">
+          <option value="mp3">MP3 (작은 파일, 추천)</option>
+          <option value="wav">WAV (원음 그대로, 큰 파일)</option>
+        </select>
+        <button type="button" class="btn small primary" id="exportBtn" disabled>💾 파일 만들기</button>
       </div>
       <details class="adv pro-only">
         <summary>고급 설정</summary>
@@ -316,6 +320,23 @@
   </div>
 </div>
 
+<!-- 저장 창 -->
+<div class="modal" id="saveModal" hidden>
+  <div class="sheet narrow" role="dialog" aria-modal="true" aria-labelledby="saveTitle">
+    <div class="sheet-h">
+      <h2 id="saveTitle">파일이 준비됐어요</h2>
+      <button type="button" class="ghost sm" id="saveClose" aria-label="닫기">✕</button>
+    </div>
+    <p class="hint-s" id="saveInfo"></p>
+    <audio id="savePreview" controls preload="metadata"></audio>
+    <div class="sheet-btns">
+      <button type="button" class="btn small primary" id="saveShare">📤 저장·공유하기</button>
+      <button type="button" class="btn small" id="saveDl">⬇ 내려받기</button>
+    </div>
+    <p class="hint-s" id="saveHelp"></p>
+  </div>
+</div>
+
 <!-- 확인 창 -->
 <div class="modal" id="askModal" hidden>
   <div class="sheet narrow" role="dialog" aria-modal="true">
@@ -350,8 +371,8 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/pitch.js?v=8"></script>
-<script src="js/sounds.js?v=8"></script>
-<script src="js/app.js?v=8"></script>
+<script src="js/pitch.js?v=9"></script>
+<script src="js/sounds.js?v=9"></script>
+<script src="js/app.js?v=9"></script>
 </body>
 </html>
