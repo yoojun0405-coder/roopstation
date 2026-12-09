@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '7 (2026-12-09)';
+const APP_VER = '8 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -22,12 +22,13 @@ const S = {
   key: saved.key ?? 0, minor: !!saved.minor, metro: saved.metro || 'rec',
   latMs: saved.latMs ?? null, autoGain: saved.autoGain ?? true, lastInst: saved.lastInst || 'piano', ghost: saved.ghost || 'all', countIn: saved.countIn || 4,
   level: saved.level || 'easy', contRec: !!saved.contRec, kbInst: saved.kbInst || 'piano', kbQuant: saved.kbQuant ?? true,
+  masterVol: saved.masterVol ?? 1, kbVol: saved.kbVol ?? 1, compact: !!saved.compact,
   didTour: false, didExport: false,
   tracks: [], layerView: null, tour: false, locked: null,
   rec: null, undo: [], nextId: 1, review: null, cat: 'drum',
 };
 function saveSettings() {
-  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost, countIn: S.countIn, level: S.level, contRec: S.contRec, kbInst: S.kbInst, kbQuant: S.kbQuant });
+  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost, countIn: S.countIn, level: S.level, contRec: S.contRec, kbInst: S.kbInst, kbQuant: S.kbQuant, masterVol: S.masterVol, kbVol: S.kbVol, compact: S.compact });
 }
 
 // ================= 오디오 기본 =================
@@ -42,11 +43,11 @@ async function ensureAudio() {
     ctx = new AC({ latencyHint: 'interactive' });
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -10; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
-    master = ctx.createGain(); master.gain.value = 0.9;
+    master = ctx.createGain(); master.gain.value = 0.9 * S.masterVol;
     master.connect(comp).connect(ctx.destination);
     metroOut = ctx.createGain(); metroOut.gain.value = 0.45; metroOut.connect(ctx.destination);
     previewOut = ctx.createGain(); previewOut.connect(master);
-    kbOut = ctx.createGain(); kbOut.gain.value = 0.8; kbOut.connect(ctx.destination);
+    kbOut = ctx.createGain(); kbOut.gain.value = 0.8 * S.kbVol * S.masterVol; kbOut.connect(ctx.destination);
     setTimeout(showLatency, 300);
   }
   if (ctx.state !== 'running') { try { await ctx.resume(); } catch (e) { /* 다음 터치 때 다시 */ } }
@@ -958,10 +959,15 @@ function trackEl(tr) {
       <span class="tk-kind">${KIND[tr.kind]}</span>
     </div>
     <div class="tk-wave"><canvas></canvas><i class="ph"></i></div>
+    <div class="volrow">
+      <button type="button" class="vbtn" data-act="vdown" aria-label="작게">🔉</button>
+      <input type="range" class="vol" id="tkvol-${tr.id}" data-act="vol" min="0" max="1.5" step="0.05" aria-label="${esc(tr.name)} 소리 크기">
+      <button type="button" class="vbtn" data-act="vup" aria-label="크게">🔊</button>
+      <output class="vpct num"></output>
+    </div>
     <div class="tk-ctl">
       <button type="button" class="chip mute" data-act="mute">끄기</button>
       <button type="button" class="chip" data-act="solo">이것만 듣기</button>
-      <input type="range" class="vol" id="tkvol-${tr.id}" data-act="vol" min="0" max="1.5" step="0.01" aria-label="소리 크기">
       ${tr.kind === 'mic' || tr.kind === 'file' ? '<button type="button" class="chip" data-act="inst">🎹 악기로 바꾸기</button>' : ''}
       <button type="button" class="chip" data-act="del">지우기</button>
     </div>`;
@@ -972,6 +978,9 @@ function trackEl(tr) {
 }
 function updateTrackEl(el, tr, i) {
   el.querySelector('.tk-no').textContent = `${i + 1}층`;
+  const vs = el.querySelector('.vol');
+  if (document.activeElement !== vs) vs.value = tr.vol;
+  el.querySelector('.vpct').textContent = `${Math.round(tr.vol * 100)}%`;
   el.querySelector('[data-act=mute]').classList.toggle('on', tr.mute);
   el.querySelector('[data-act=solo]').classList.toggle('on', tr.solo);
   const on = audible(tr, i);
@@ -1214,12 +1223,15 @@ $('#tracks').addEventListener('click', e => {
   else if (act === 'solo') { tr.solo = !tr.solo; tr._reviewSolo = false; }
   else if (act === 'del') { removeTrack(tr); toast(`"${tr.name}" 층을 지웠어요. ↩ 되돌리기로 살릴 수 있어요`); return; }
   else if (act === 'inst') { if (S.rec) return; openHum({ data: tr.data, srcTrack: tr }); return; }
+  else if (act === 'vdown' || act === 'vup') {
+    tr.vol = Math.max(0, Math.min(1.5, Math.round((tr.vol + (act === 'vup' ? 0.1 : -0.1)) * 100) / 100));
+  }
   applyGains(); renderTracks();
 });
 $('#tracks').addEventListener('input', e => {
   const el = e.target, card = el.closest('.track'); if (!card) return;
   const tr = S.tracks.find(t => t.id === +card.dataset.id); if (!tr) return;
-  if (el.dataset.act === 'vol') { tr.vol = +el.value; applyGains(); }
+  if (el.dataset.act === 'vol') { tr.vol = +el.value; applyGains(); card.querySelector('.vpct').textContent = `${Math.round(tr.vol * 100)}%`; }
   else if (el.classList.contains('tk-name')) { tr.name = el.value || `${card.querySelector('.tk-no').textContent}`; }
 });
 $('#undoBtn').addEventListener('click', undo);
@@ -1464,6 +1476,23 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// ================= 전체 크기 / 건반 크기 / 간단히 보기 =================
+function applyOutVol() {
+  $('#masterVol').value = S.masterVol; $('#masterPct').textContent = `${Math.round(S.masterVol * 100)}%`;
+  $('#kbVol').value = S.kbVol; $('#kbVolPct').textContent = `${Math.round(S.kbVol * 100)}%`;
+  if (!ctx) return;
+  master.gain.setTargetAtTime(0.9 * S.masterVol, ctx.currentTime, 0.02);
+  kbOut.gain.setTargetAtTime(0.8 * S.kbVol * S.masterVol, ctx.currentTime, 0.02);
+}
+$('#masterVol').addEventListener('input', e => { S.masterVol = +e.target.value; saveSettings(); applyOutVol(); });
+$('#kbVol').addEventListener('input', e => { S.kbVol = +e.target.value; saveSettings(); applyOutVol(); });
+function applyCompact() {
+  $('#tracks').classList.toggle('compact', S.compact);
+  $('#compactBtn').textContent = S.compact ? '자세히 보기' : '간단히 보기';
+  if (!S.compact) $$('#tracks .track').forEach(el => { const tr = S.tracks.find(t => t.id === +el.dataset.id); if (tr) drawWave(el.querySelector('canvas'), tr); });
+}
+$('#compactBtn').addEventListener('click', () => { S.compact = !S.compact; saveSettings(); applyCompact(); });
+
 // 처음 아무 데나 터치하면 소리 엔진을 미리 깨워 둬서 첫 건반이 늦지 않게 해요
 document.addEventListener('pointerdown', () => { ensureAudio(); }, { once: true, capture: true });
 function showLatency() {
@@ -1479,6 +1508,7 @@ function showLatency() {
 // 시작
 $('#verText').textContent = APP_VER;
 renderKbInsts();
+applyOutVol(); applyCompact();
 applyLevel();
 renderDeck(); renderTracks(); renderLib(); renderLat();
 if (!store.get('loopst-guided2', false)) $('#guideModal').hidden = false;

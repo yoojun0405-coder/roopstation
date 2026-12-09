@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=7">
+<link rel="stylesheet" href="css/style.css?v=8">
 </head>
 <body>
 <header class="top">
@@ -165,6 +165,11 @@
           <option value="8">8박 (2마디)</option>
         </select>
         <label class="check pro-only contrec" title="녹음을 한 번 누르면 멈출 때까지 바퀴마다 새 층이 생겨요"><input type="checkbox" id="contRec"> 🔁 연속 쌓기</label>
+        <div class="mastervol">
+          <label for="masterVol" class="lbl-inline">🔊 전체 크기</label>
+          <input type="range" id="masterVol" min="0" max="1.5" step="0.05" value="1">
+          <output id="masterPct" class="num">100%</output>
+        </div>
         <div class="mic" title="마이크 소리 크기">
           <span>마이크</span><div class="micbar"><i id="micFill"></i></div>
         </div>
@@ -189,6 +194,7 @@
       <div class="card-h">
         <h2>쌓인 층 <span id="layerCount" class="num muted">0</span></h2>
         <div class="row">
+          <button type="button" class="ghost sm" id="compactBtn">간단히 보기</button>
           <button type="button" class="ghost sm" id="undoBtn" disabled>↩ 되돌리기</button>
           <button type="button" class="ghost sm danger" id="clearBtn" disabled>모두 지우기</button>
         </div>
@@ -222,6 +228,11 @@
           <button type="button" id="kbUp" aria-label="한 옥타브 높게">▶</button>
         </div>
         <span class="hint-s">높이</span>
+        <div class="mastervol kbvol">
+          <label for="kbVol" class="lbl-inline">건반 크기</label>
+          <input type="range" id="kbVol" min="0" max="1.5" step="0.05" value="1">
+          <output id="kbVolPct" class="num">100%</output>
+        </div>
         <button type="button" id="kbRec" class="btn small rec"><span class="dot"></span>건반 녹음해서 쌓기</button>
       </div>
       <div class="kbwrap"><div class="kb" id="kbKeys"></div><div id="kbCount" class="kbcount" hidden></div></div>
@@ -339,8 +350,8 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/pitch.js?v=7"></script>
-<script src="js/sounds.js?v=7"></script>
-<script src="js/app.js?v=7"></script>
+<script src="js/pitch.js?v=8"></script>
+<script src="js/sounds.js?v=8"></script>
+<script src="js/app.js?v=8"></script>
 </body>
 </html>
