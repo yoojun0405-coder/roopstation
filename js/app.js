@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '11 (2026-12-09)';
+const APP_VER = '12 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -356,11 +356,14 @@ async function beginRecord(kind, replaceIdx = null) {
   if (!T.playing) {
     recStart = now + 0.15 + lead;
     startTransport(recStart);
+  } else if (kind === 'keys') {
+    // 건반은 바퀴 끝까지 기다릴 필요 없이 2박 뒤 바로 시작해요 (친 음은 루프 안 제 위치에 들어가요)
+    recStart = T.loopStart + Math.ceil((now + P.beat * 2 - 0.05 - T.loopStart) / P.beat) * P.beat;
   } else {
     const k = Math.ceil((now + lead - P.beat * 0.5 - T.loopStart) / P.Ld);
     recStart = T.loopStart + k * P.Ld;
   }
-  S.rec = { kind, recStart, end: recStart + P.Ld, chunks: [], replaceIdx, pass: 0,
+  S.rec = { kind, recStart, end: recStart + P.Ld, chunks: [], replaceIdx, pass: 0, loopOff: mod(recStart - T.loopStart, P.Ld),
     continuous: kind === 'mic' && S.level === 'pro' && S.contRec, notes: [], open: {}, inst: KB.inst };
   if (kind !== 'keys') tap.set(true);
   resetMetro();
@@ -455,6 +458,16 @@ function finishRecord() {
   renderDeck();
 }
 
+// 악기마다 크기가 달라서, 건반·허밍 층은 다른 층과 비슷하게 들리도록 맞춰요
+function levelTo(d, rmsTarget = 0.09, peakMax = 0.9) {
+  let s = 0, pk = 0;
+  for (let i = 0; i < d.length; i++) { s += d[i] * d[i]; pk = Math.max(pk, Math.abs(d[i])); }
+  const rms = Math.sqrt(s / d.length);
+  if (!rms || !pk) return d;
+  const k = Math.min(rmsTarget / rms, peakMax / pk, 4);
+  for (let i = 0; i < d.length; i++) d[i] *= k;
+  return d;
+}
 // 건반 녹음 끝: 친 음을 악기 소리로 만들어 층으로 쌓아요
 async function finishKeys(r) {
   const P = S.locked, len = r.end - r.recStart;
@@ -471,13 +484,17 @@ async function finishKeys(r) {
     const st = P.beat / 4;
     notes = notes.map(n => {
       const a = Math.round(n.t / st) * st, b = Math.max(a + st, Math.round((n.t + n.d) / st) * st);
-      return { ...n, t: a >= P.Ld - 1e-6 ? 0 : a, d: b - a };
+      return { ...n, t: a, d: b - a };
     });
   }
-  notes.forEach(n => { n.d = Math.min(n.d, P.Ld - n.t); });
+  notes.forEach(n => {
+    n.t = mod(n.t + (r.loopOff || 0), P.Ld);
+    if (n.t > P.Ld - 1e-6) n.t = 0;
+    n.d = Math.min(n.d, P.Ld * 0.98);
+  });
   notes.sort((a, b) => a.t - b.t);
   const fn = Synth.inst[r.inst];
-  const data = await Synth.renderLoop(P, (c, o) => notes.forEach(n => fn(c, o, n.t, n.m, n.d, n.v)));
+  const data = levelTo(await Synth.renderLoop(P, (c, o) => notes.forEach(n => fn(c, o, n.t, n.m, n.d, n.v))));
   const inst = Synth.HUM_INSTS.find(i => i.id === r.inst);
   const tr = makeTrack({ name: `${inst ? inst.name : '건반'} 연주`, kind: 'keys', data, notes, inst: r.inst });
   addTrack(tr, r.replaceIdx ?? S.tracks.length);
@@ -807,7 +824,7 @@ function rebuildHum() {
 async function humRender() {
   if (H.rendered) return H.rendered;
   const P = S.locked, fn = Synth.inst[H.inst], notes = H.notes;
-  H.rendered = await Synth.renderLoop(P, (c, out) => notes.forEach(n => fn(c, out, n.t, n.m, n.d, n.v)));
+  H.rendered = levelTo(await Synth.renderLoop(P, (c, out) => notes.forEach(n => fn(c, out, n.t, n.m, n.d, n.v))));
   return H.rendered;
 }
 async function humPreview(force) {
