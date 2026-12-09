@@ -14,12 +14,16 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=6">
 </head>
 <body>
 <header class="top">
   <div class="brand"><span class="logo" aria-hidden="true"></span><h1>허밍 루프스테이션</h1></div>
-  <div class="row">
+  <div class="row top-actions">
+    <div class="seg small" id="levelSeg" aria-label="모드">
+      <button type="button" data-level="easy">쉬운 모드</button>
+      <button type="button" data-level="pro">전체 기능</button>
+    </div>
     <button id="installBtn" class="ghost" type="button" hidden>📲 앱으로 설치</button>
     <button id="helpBtn" class="ghost" type="button">사용법</button>
   </div>
@@ -27,18 +31,42 @@
 
 <main class="wrap">
   <div class="col-left">
+    <!-- 쉬운 모드: 따라 하기 -->
+    <section class="card easy-only mission" id="missionCard">
+      <div class="card-h">
+        <h2>따라 하기</h2>
+        <span class="hint-s" id="missionCount"></span>
+      </div>
+      <p class="hint-s">루프스테이션은 <b>짧은 소리를 계속 반복시키고, 그 위에 소리를 한 겹씩 쌓아서</b> 음악을 만드는 기계예요. 한 번 녹음한 소리 한 겹을 여기서는 <b>층</b>이라고 불러요.</p>
+      <ol class="steps" id="steps"></ol>
+    </section>
+
     <!-- 1. 길이 정하기 -->
     <section class="card" id="setupCard">
       <div class="card-h">
         <h2>한 층의 길이</h2>
         <span id="lockBadge" class="badge" hidden>🔒 고정됨</span>
       </div>
-      <div class="seg" role="tablist" id="modeSeg">
+      <div class="easy-only panel">
+        <div class="lbl">빠르기</div>
+        <div class="chips" id="easyBpm">
+          <button type="button" class="chip" data-bpm="75">🐢 느리게</button>
+          <button type="button" class="chip" data-bpm="95">🚶 보통</button>
+          <button type="button" class="chip" data-bpm="120">🏃 빠르게</button>
+        </div>
+        <div class="lbl">한 층 길이</div>
+        <div class="chips" id="easyBars">
+          <button type="button" class="chip" data-bars="1">짧게 (1마디)</button>
+          <button type="button" class="chip" data-bars="2">보통 (2마디)</button>
+          <button type="button" class="chip" data-bars="4">길게 (4마디)</button>
+        </div>
+      </div>
+      <div class="seg pro-only" role="tablist" id="modeSeg">
         <button type="button" data-mode="beat" role="tab">박자로 정하기</button>
         <button type="button" data-mode="time" role="tab">시간으로 정하기</button>
       </div>
 
-      <div id="beatPanel" class="panel">
+      <div id="beatPanel" class="panel pro-only">
         <div class="row between">
           <label for="bpm" class="lbl">빠르기 <small>BPM (1분에 몇 박)</small></label>
           <div class="stepper">
@@ -61,7 +89,7 @@
         </div>
       </div>
 
-      <div id="timePanel" class="panel" hidden>
+      <div id="timePanel" class="panel pro-only" hidden>
         <div class="row between">
           <label for="secRange" class="lbl">한 층 길이</label>
           <output id="secOut" class="num">8.0초</output>
@@ -81,7 +109,7 @@
       <p class="locknote" id="lockNote" hidden>모든 층이 같은 길이여야 박자가 딱 맞게 쌓여요. 그래서 첫 층을 만들면 길이가 고정돼요.
         <button type="button" class="link" id="resetLen">다른 길이로 새로 시작</button></p>
 
-      <div class="keyrow">
+      <div class="keyrow pro-only">
         <label for="keySel" class="lbl">조성 <small>(소리 모음집·허밍 보정에 쓰여요)</small></label>
         <div class="row">
           <select id="keySel"></select>
@@ -108,7 +136,7 @@
         </div>
         <div id="countBig" class="countbig" hidden></div>
       </div>
-      <div class="ghostrow" id="ghostRow" hidden>
+      <div class="ghostrow pro-only" id="ghostRow" hidden>
         <span class="lbl-inline">쌓인 층의 소리 위치</span>
         <div class="seg small" id="ghostSeg">
           <button type="button" data-ghost="all">모두</button>
@@ -125,17 +153,18 @@
         <button type="button" id="humBtn" class="btn hum">🎵 흥얼거려서 악기로</button>
       </div>
       <div class="deck-sub">
-        <label for="metroSel" class="lbl-inline">메트로놈</label>
-        <select id="metroSel">
+        <label for="metroSel" class="lbl-inline pro-only">메트로놈</label>
+        <select id="metroSel" class="pro-only">
           <option value="rec">녹음할 때만</option>
           <option value="always">항상</option>
           <option value="off">끄기 (준비 신호만)</option>
         </select>
-        <label for="countSel" class="lbl-inline">준비 박자</label>
-        <select id="countSel">
+        <label for="countSel" class="lbl-inline pro-only">준비 박자</label>
+        <select id="countSel" class="pro-only">
           <option value="4">4박 (1마디)</option>
           <option value="8">8박 (2마디)</option>
         </select>
+        <label class="check pro-only contrec" title="녹음을 한 번 누르면 멈출 때까지 바퀴마다 새 층이 생겨요"><input type="checkbox" id="contRec"> 🔁 연속 쌓기</label>
         <div class="mic" title="마이크 소리 크기">
           <span>마이크</span><div class="micbar"><i id="micFill"></i></div>
         </div>
@@ -151,7 +180,7 @@
       </div>
     </section>
 
-    <p id="nextHint" class="nexthint"></p>
+    <p id="nextHint" class="nexthint pro-only"></p>
   </div>
 
   <div class="col-right">
@@ -179,11 +208,35 @@
       </div>
     </section>
 
+    <!-- 건반 -->
+    <section class="card" id="kbCard">
+      <div class="card-h">
+        <h2>건반으로 연주하기</h2>
+        <span id="kbNow" class="kbnow">건반을 눌러 보세요</span>
+      </div>
+      <div id="kbInsts" class="kbinsts"></div>
+      <div class="kb-bar">
+        <div class="stepper" aria-label="높이">
+          <button type="button" id="kbDown" aria-label="한 옥타브 낮게">◀</button>
+          <output id="kbOct" class="num">4</output>
+          <button type="button" id="kbUp" aria-label="한 옥타브 높게">▶</button>
+        </div>
+        <span class="hint-s">높이</span>
+        <button type="button" id="kbRec" class="btn small rec"><span class="dot"></span>건반 녹음해서 쌓기</button>
+      </div>
+      <div class="kbwrap"><div class="kb" id="kbKeys"></div><div id="kbCount" class="kbcount" hidden></div></div>
+      <p id="kbStatus" class="hint-s">누르면 소리가 나고 음 이름이 보여요. 녹음 버튼을 누르면 "시작!"부터 한 층 길이 동안 친 음이 그대로 층이 돼요.</p>
+      <div class="row wrap-row pro-only">
+        <label class="check"><input type="checkbox" id="kbQuant" checked> 박자에 맞추기 <small>(16분음표 칸에 맞춰요)</small></label>
+      </div>
+      <p class="hint-s pc-only">컴퓨터에서는 키보드 <b>A S D F G H J K L</b>(흰 건반)와 <b>W E T Y U O</b>(검은 건반)로도 칠 수 있어요.</p>
+    </section>
+
     <!-- 4. 소리 모음집 -->
     <section class="card" id="libCard">
       <div class="card-h">
         <h2>소리 모음집</h2>
-        <label class="chip filebtn" for="fileIn">📁 내 소리 파일</label>
+        <label class="chip filebtn pro-only" for="fileIn">📁 내 소리 파일</label>
         <input type="file" id="fileIn" accept="audio/*" hidden>
       </div>
       <p class="hint-s">모든 소리는 지금 정한 길이와 빠르기, 조성에 맞춰 만들어져요. 재생 중에 미리 들으면 지금 음악에 맞춰 같이 들려요.</p>
@@ -192,7 +245,7 @@
     </section>
 
     <!-- 5. 저장 & 설정 -->
-    <section class="card">
+    <section class="card" id="saveCard">
       <div class="card-h"><h2>저장하기</h2></div>
       <div class="row wrap-row">
         <label for="repSel" class="lbl-inline">몇 바퀴 반복</label>
@@ -205,7 +258,7 @@
         <button type="button" class="btn small" id="exportBtn" disabled>💾 WAV 파일로 저장</button>
         <button type="button" class="btn small" id="shareBtn" hidden disabled>📤 공유하기</button>
       </div>
-      <details class="adv">
+      <details class="adv pro-only">
         <summary>고급 설정</summary>
         <div class="adv-in">
           <label for="latRange" class="lbl">녹음 박자 보정 <output id="latOut" class="num">자동</output></label>
@@ -231,7 +284,7 @@
     <div class="legend"><span><i class="lg-curve"></i>내가 부른 음높이</span><span><i class="lg-note"></i>찾아낸 음표</span></div>
     <div class="lbl">악기 고르기</div>
     <div class="chips" id="instChips"></div>
-    <div class="hum-opts">
+    <div class="hum-opts pro-only">
       <label class="check"><input type="checkbox" id="optSnap" checked> 음계에 맞게 보정 <small>(살짝 틀린 음을 조성에 맞춰요)</small></label>
       <label class="check"><input type="checkbox" id="optQuant" checked> 박자에 맞추기 <small>(16분음표 칸에 맞춰요)</small></label>
       <label class="check" id="keepVoiceRow"><input type="checkbox" id="optKeep"> 내 목소리 층도 같이 남기기</label>
@@ -274,14 +327,19 @@
     </ol>
     <p class="tip" id="iosTip" hidden>📱 아이폰은 옆면의 <b>무음 스위치를 꺼야</b> 소리가 나요. Safari 아래쪽 공유 버튼(□↑) → <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요.</p>
     <p class="tip">🎧 이어폰을 끼고 녹음하면 스피커 소리가 다시 녹음되지 않아서 훨씬 깨끗해요. 유선 이어폰이 박자가 제일 정확해요.</p>
-    <div class="sheet-btns"><button type="button" class="btn small primary" id="guideOk">시작하기</button></div>
+    <p class="lbl">루프스테이션을 써 본 적 있나요?</p>
+    <div class="sheet-btns">
+      <button type="button" class="btn small" id="guidePro">써 봤어요 · 전체 기능</button>
+      <button type="button" class="btn small primary" id="guideOk">처음이에요 · 쉬운 모드</button>
+    </div>
+    <p class="hint-s ver">버전 <span id="verText"></span> · 위쪽에서 언제든 모드를 바꿀 수 있어요</p>
   </div>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/pitch.js"></script>
-<script src="js/sounds.js"></script>
-<script src="js/app.js"></script>
+<script src="js/pitch.js?v=6"></script>
+<script src="js/sounds.js?v=6"></script>
+<script src="js/app.js?v=6"></script>
 </body>
 </html>

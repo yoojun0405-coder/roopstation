@@ -228,3 +228,57 @@ select { background: var(--surface-2); border: 1px solid var(--line); border-rad
   background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 12px; max-width: min(92vw, 460px); font-size: .9rem; box-shadow: var(--shadow); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ===== 쉬운 모드 / 전체 기능 ===== */
+body.lvl-easy .pro-only { display: none !important; }
+body:not(.lvl-easy) .easy-only { display: none !important; }
+.top { flex-wrap: wrap; gap: 8px; }
+.top-actions { flex-wrap: wrap; justify-content: flex-end; }
+.top-actions .seg button { padding: 5px 10px; }
+@media (hover: none) { .pc-only { display: none; } }
+
+/* 따라 하기 */
+.mission { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.mission p b { color: var(--fg); }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px; border-radius: 12px; border: 1px solid var(--line); }
+.step .no { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 700 .85rem var(--f-num); background: var(--surface-2); border: 1px solid var(--line); }
+.step .t { font-weight: 700; padding-top: 3px; }
+.step p { margin: 4px 0 0; font-size: .88rem; color: var(--muted); }
+.step .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.step.done { opacity: .6; }
+.step.done .no { background: var(--ok); color: var(--bg); border-color: var(--ok); }
+.step.now { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.step.now .no { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.step.later { opacity: .55; }
+.step.later p, .step.later .acts, .step.done p, .step.done .acts { display: none; }
+.step .acts .btn:first-child { animation: pulse 1.8s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } }
+.finale { padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--ok) 12%, var(--surface)); border: 1px solid var(--ok); font-size: .92rem; }
+
+/* 건반 */
+.kbnow { font: 1.35rem/1 var(--f-display); color: var(--accent); white-space: nowrap; }
+.kbinsts { display: flex; flex-direction: column; gap: 6px; }
+.kbinsts .grp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kbinsts .grp > span { font-size: .75rem; color: var(--muted); width: 3.4em; flex: none; }
+.kb-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kb-bar .rec { margin-left: auto; }
+.kb-bar .rec.on { background: var(--rec); color: #fff; border-color: var(--rec); }
+.kb-bar .rec.on .dot { background: #fff; }
+.kbwrap { position: relative; }
+.kb { position: relative; display: flex; height: 160px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* 건반은 실제 피아노처럼 어느 테마에서나 흰색·검은색이에요 */
+.kb .w { flex: 1; min-width: 0; position: relative; background: #f8f6f0; border: 1px solid #8f95aa; border-radius: 0 0 8px 8px; margin-right: -1px;
+  display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-bottom: 6px; color: #2d3246; font-size: .8rem; font-weight: 700; cursor: pointer; }
+.kb .w small { font: 500 .6rem var(--f-num); color: #858aa0; }
+.kb .w.home { background: #fff3df; }
+.kb .b { position: absolute; top: 0; height: 58%; background: #1d2030; border: 1px solid #05060a; border-radius: 0 0 6px 6px; z-index: 2;
+  color: #b8bdd2; font-size: .58rem; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; cursor: pointer; }
+.kb .w.on { background: var(--accent); color: var(--accent-ink); }
+.kb .w.on small { color: var(--accent-ink); }
+.kb .b.on { background: var(--accent); color: var(--accent-ink); }
+.kbcount { position: absolute; inset: 0; display: grid; place-items: center; font: 3rem/1 var(--f-display); color: var(--rec); background: color-mix(in srgb, var(--surface) 45%, transparent); pointer-events: none; border-radius: 8px; }
+.kbcount.go { animation: gopop .5s ease-out; }
+.contrec { align-items: center; }
+.contrec input { margin-top: 0; }
+.ver { text-align: right; font-size: .75rem; }

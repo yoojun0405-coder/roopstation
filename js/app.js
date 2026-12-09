@@ -13,18 +13,21 @@ const COLORS = ['#ffb347', '#6cc7f0', '#ff7a9c', '#8ee07a', '#b79cff', '#ffd95e'
 const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 'B'];
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
-const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일' };
+const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
+const APP_VER = '6 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
   mode: saved.mode || 'beat', bpm: saved.bpm || 90, bars: saved.bars || 2, sec: saved.sec || 8,
   key: saved.key ?? 0, minor: !!saved.minor, metro: saved.metro || 'rec',
   latMs: saved.latMs ?? null, autoGain: saved.autoGain ?? true, lastInst: saved.lastInst || 'piano', ghost: saved.ghost || 'all', countIn: saved.countIn || 4,
+  level: saved.level || 'easy', contRec: !!saved.contRec, kbInst: saved.kbInst || 'piano', kbQuant: saved.kbQuant ?? true,
+  didTour: false, didExport: false,
   tracks: [], layerView: null, tour: false, locked: null,
   rec: null, undo: [], nextId: 1, review: null, cat: 'drum',
 };
 function saveSettings() {
-  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost, countIn: S.countIn });
+  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost, countIn: S.countIn, level: S.level, contRec: S.contRec, kbInst: S.kbInst, kbQuant: S.kbQuant });
 }
 
 // ================= 오디오 기본 =================
@@ -328,7 +331,7 @@ function scheduleMetro(now) {
   while (M.next < now + 0.12 && guard++ < 64) {
     const t = M.next; M.next += b;
     if (t < now - 0.01) continue;
-    if (S.rec && Math.abs(t - S.rec.recStart) < 1e-4) { goSound(t); continue; }   // 녹음 시작 신호
+    if (S.rec && !S.rec.pass && Math.abs(t - S.rec.recStart) < 1e-4) { goSound(t); continue; }   // 녹음 시작 신호
     if (metroOn(t)) {
       const bi = mod(Math.round((t - T.loopStart) / b), 4);
       click(t, bi === 0, S.rec && t < S.rec.recStart - 1e-4);
@@ -340,7 +343,7 @@ function scheduleMetro(now) {
 async function beginRecord(kind, replaceIdx = null) {
   if (S.rec) { cancelRecord(); return; }
   await ensureAudio();
-  if (!(await ensureMic())) return;
+  if (kind !== 'keys' && !(await ensureMic())) return;
   closeReview();
   if (S.tour) endTour(false);
   stopPreview();
@@ -354,8 +357,9 @@ async function beginRecord(kind, replaceIdx = null) {
     const k = Math.ceil((now + lead - P.beat * 0.5 - T.loopStart) / P.Ld);
     recStart = T.loopStart + k * P.Ld;
   }
-  S.rec = { kind, recStart, end: recStart + P.Ld, chunks: [], replaceIdx };
-  tap.set(true);
+  S.rec = { kind, recStart, end: recStart + P.Ld, chunks: [], replaceIdx, pass: 0,
+    continuous: kind === 'mic' && S.level === 'pro' && S.contRec, notes: [], open: {}, inst: KB.inst };
+  if (kind !== 'keys') tap.set(true);
   resetMetro();
   renderDeck();
 }
@@ -368,6 +372,7 @@ function finishEarly(stopAfter) {
 }
 function onRecButton(kind) {
   if (!S.rec) { beginRecord(kind); return; }
+  if (S.rec.kind !== kind) return;                       // 다른 녹음이 진행 중이에요
   if (ctx.currentTime < S.rec.recStart) cancelRecord();
   else finishEarly(false);
 }
@@ -397,9 +402,17 @@ function polish(d) {
   return pk;
 }
 function finishRecord() {
-  const r = S.rec; S.rec = null; tap.set(false);
+  const r = S.rec;
+  if (r.kind === 'keys') { S.rec = null; finishKeys(r); return; }
   const P = S.locked;
-  const data = assemble(r.chunks, Math.round((r.recStart + latSec()) * P.sr), P.Ls);
+  const startF = Math.round((r.recStart + latSec()) * P.sr);
+  const data = assemble(r.chunks, startF, P.Ls);
+  const cont = r.continuous && !r.early;
+  if (cont) {
+    // 연속 쌓기: 바로 다음 바퀴를 이어서 녹음해요
+    const nextF = startF + P.Ls - Math.round(P.sr * 0.05);
+    S.rec = { ...r, recStart: r.end, end: r.end + P.Ld, pass: r.pass + 1, chunks: r.chunks.filter(c => c.f + c.d.length > nextF) };
+  } else { S.rec = null; tap.set(false); }
   r.chunks = null;
   if (r.early) {
     const cut = Math.round((r.end - r.recStart) * P.sr);
@@ -414,6 +427,10 @@ function finishRecord() {
     data.fill(0, cut);
   }
   const pk = polish(data);
+  if (pk < 0.003 && (cont || r.pass > 0)) {            // 연속 쌓기에서 조용한 바퀴는 그냥 건너뛰어요
+    if (r.stopAfter) stopTransport();
+    renderDeck(); return;
+  }
   if (pk < 0.003) {
     toast('소리가 거의 들어오지 않았어요. 마이크 막대가 움직이는지 확인하고 다시 해 보세요.');
     if (!S.tracks.length) { T.playing = false; S.locked = null; renderSetup(); }
@@ -430,6 +447,39 @@ function finishRecord() {
   const tr = makeTrack({ name: `목소리 ${n}`, kind: 'mic', data });
   addTrack(tr, r.replaceIdx ?? S.tracks.length);
   if (r.stopAfter) stopTransport();
+  if (r.continuous) toast(`${S.tracks.length}층까지 쌓였어요 · 그만하려면 "그만 쌓기"`);
+  else openReview(tr);
+  renderDeck();
+}
+
+// 건반 녹음 끝: 친 음을 악기 소리로 만들어 층으로 쌓아요
+async function finishKeys(r) {
+  const P = S.locked, len = r.end - r.recStart;
+  Object.values(r.open).forEach(n => { n.d = Math.max(0.06, len - n.t); r.notes.push(n); });
+  r.open = {};
+  let notes = r.notes.filter(n => n.t < len);
+  if (!notes.length) {
+    toast('건반을 누르지 않아서 층을 만들지 않았어요. "시작!"이 뜬 뒤에 눌러 보세요.');
+    if (!S.tracks.length) { T.playing = false; S.locked = null; renderSetup(); }
+    if (r.stopAfter) stopTransport();
+    renderDeck(); return;
+  }
+  if (S.kbQuant) {
+    const st = P.beat / 4;
+    notes = notes.map(n => {
+      const a = Math.round(n.t / st) * st, b = Math.max(a + st, Math.round((n.t + n.d) / st) * st);
+      return { ...n, t: a >= P.Ld - 1e-6 ? 0 : a, d: b - a };
+    });
+  }
+  notes.forEach(n => { n.d = Math.min(n.d, P.Ld - n.t); });
+  notes.sort((a, b) => a.t - b.t);
+  const fn = Synth.inst[r.inst];
+  const data = await Synth.renderLoop(P, (c, o) => notes.forEach(n => fn(c, o, n.t, n.m, n.d, n.v)));
+  const inst = Synth.HUM_INSTS.find(i => i.id === r.inst);
+  const tr = makeTrack({ name: `${inst ? inst.name : '건반'} 연주`, kind: 'keys', data, notes, inst: r.inst });
+  addTrack(tr, r.replaceIdx ?? S.tracks.length);
+  if (r.stopAfter) stopTransport();
+  toast(`음 ${notes.length}개로 층을 만들었어요`);
   openReview(tr);
   renderDeck();
 }
@@ -455,7 +505,7 @@ async function startTour() {
   if (S.tour) { endTour(true); return; }
   if (S.tracks.length < 2) return;
   stopPreview();
-  S.tour = true; S.layerView = 1;
+  S.tour = true; S.layerView = 1; S.didTour = true; renderMission();
   startTransport(ctx.currentTime + 0.08);
   T.tourAt = 0;          // 첫 바퀴는 1층만
   applyGains(); renderTracks();
@@ -692,6 +742,7 @@ async function shareWav() {
     const file = new File([blob], wavName(), { type: 'audio/wav' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: '내 루프' });
+      S.didExport = true; renderMission();
     } else { toast('이 브라우저는 파일 공유를 지원하지 않아요. 저장하기를 써 주세요.'); }
   } catch (e) {
     if (e && e.name !== 'AbortError') toast('공유하지 못했어요. 저장하기를 써 주세요.');
@@ -708,6 +759,7 @@ async function exportWav() {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     toast(`${+$('#repSel').value}바퀴짜리 WAV 파일을 저장했어요`);
+    S.didExport = true; renderMission();
   } finally {
     btn.disabled = !S.tracks.length; btn.textContent = '💾 WAV 파일로 저장';
   }
@@ -752,6 +804,8 @@ function renderSetup() {
   $('#timePanel').hidden = S.mode !== 'time';
   $('#bpm').value = S.bpm; $('#bpmOut').textContent = S.bpm; $('#bpmWord').textContent = bpmWord(S.bpm);
   $$('#barChips .chip').forEach(b => { b.classList.toggle('on', +b.dataset.bars === S.bars); b.disabled = L; });
+  $$('#easyBpm .chip').forEach(b => { b.classList.toggle('on', +b.dataset.bpm === S.bpm); b.disabled = L; });
+  $$('#easyBars .chip').forEach(b => { b.classList.toggle('on', +b.dataset.bars === S.bars); b.disabled = L; });
   $('#secRange').value = S.sec; $('#secOut').textContent = `${(+S.sec).toFixed(1)}초`;
   $$('#secChips .chip').forEach(b => { b.classList.toggle('on', +b.dataset.sec === +S.sec); b.disabled = L; });
   ['#bpm', '#bpmUp', '#bpmDown', '#tapBtn', '#secRange'].forEach(s => { $(s).disabled = L; });
@@ -785,7 +839,12 @@ function renderDeck() {
   $('#humBtn').classList.toggle('on', !!humOn);
   $('#humBtn').textContent = !humOn ? '🎵 흥얼거려서 악기로' : busy ? '저장하는 중…' : going ? '■ 여기까지 저장' : '■ 흥얼거림 녹음 취소';
   if (r) recPhase = going ? 'go' : 'wait';
-  $('#recBtn').disabled = !!humOn; $('#humBtn').disabled = !!recOn;
+  const keysOn = r && r.kind === 'keys';
+  if (recOn && going && !busy && r.continuous) $('#recBtn').innerHTML = `■ 그만 쌓기 <small>(${r.pass + 1}바퀴째)</small>`;
+  $('#recBtn').disabled = !!(r && !recOn); $('#humBtn').disabled = !!(r && !humOn);
+  const kbr = $('#kbRec');
+  kbr.disabled = !!(r && !keysOn); kbr.classList.toggle('on', !!keysOn);
+  kbr.innerHTML = !keysOn ? '<span class="dot"></span>건반 녹음해서 쌓기' : busy ? '저장하는 중…' : going ? '■ 여기까지 저장' : '<span class="dot"></span>녹음 취소';
   renderHint();
 }
 function renderHint() {
@@ -854,6 +913,7 @@ function drawGhost(frac, recording) {
 function renderTracks() {
   const box = $('#tracks'), n = S.tracks.length;
   layoutGhost();
+  renderMission();
   $('#layerCount').textContent = n;
   $('#emptyTracks').hidden = n > 0;
   $('#undoBtn').disabled = !S.undo.length;
@@ -999,6 +1059,7 @@ function frame() {
     msg.textContent = S.tracks.length ? '멈춰 있어요' : '';
     $$('#loopTicks .beat').forEach(b => b.classList.remove('now'));
     drawGhost(null);
+    kbFrame(null);
     return;
   }
   const P = S.locked, vnow = ctx.currentTime - (ctx.outputLatency || 0);
@@ -1041,6 +1102,27 @@ function frame() {
     pill.className = 'pill play'; pill.textContent = S.tour ? `▶ 1~${S.layerView}층 듣는 중` : '▶ 재생 중';
     bar.classList.remove('rec'); big.hidden = true;
     msg.textContent = S.tour ? '한 바퀴마다 한 층씩 더해져요' : `${S.tracks.length}개 층이 돌고 있어요`;
+  }
+  kbFrame(r, P, vnow);
+}
+const KB_STATUS = '누르면 소리가 나고 음 이름이 보여요. 녹음 버튼을 누르면 "시작!"부터 한 층 길이 동안 친 음이 그대로 층이 돼요.';
+function kbFrame(r, P, vnow) {
+  const kc = $('#kbCount'), st = $('#kbStatus');
+  if (!r || r.kind !== 'keys') {
+    if (!kc.hidden) kc.hidden = true;
+    if (st.textContent !== KB_STATUS) st.textContent = KB_STATUS;
+    return;
+  }
+  const left = r.recStart - vnow;
+  if (left > 0) {
+    const beats = Math.ceil(left / P.beat - 1e-6);
+    kc.classList.remove('go');
+    kc.hidden = beats > 4; kc.textContent = beats;
+    st.textContent = beats <= 4 ? `${beats}박 뒤에 시작해요. "시작!"에 맞춰 누르세요` : `이번 바퀴가 끝나면 시작해요 (${beats}박 남음)`;
+  } else {
+    if (-left < 0.8 && !r.early) { if (kc.textContent !== '시작!') { kc.textContent = '시작!'; kc.classList.add('go'); } kc.hidden = false; }
+    else kc.hidden = true;
+    st.textContent = `● 녹음 중 · ${Math.max(0, r.end - vnow).toFixed(1)}초 남음 · 지금 치는 음이 층이 돼요`;
   }
 }
 requestAnimationFrame(frame);
@@ -1110,7 +1192,7 @@ $('#reviewSolo').addEventListener('click', () => {
 });
 $('#reviewRetry').addEventListener('click', () => {
   const tr = S.review; if (!tr) return;
-  const idx = S.tracks.indexOf(tr), kind = tr.kind === 'hum' ? 'hum' : 'mic';
+  const idx = S.tracks.indexOf(tr), kind = tr.kind === 'hum' ? 'hum' : tr.kind === 'keys' ? 'keys' : 'mic';
   closeReview();
   removeTrack(tr, false);
   if (!S.locked) lock();
@@ -1193,7 +1275,9 @@ $('#humAdd').addEventListener('click', humAdd);
 $('#askYes').addEventListener('click', () => { $('#askModal').hidden = true; const f = askFn; askFn = null; if (f) f(); });
 $('#askNo').addEventListener('click', () => { $('#askModal').hidden = true; askFn = null; });
 $('#helpBtn').addEventListener('click', () => { $('#guideModal').hidden = false; });
-$('#guideOk').addEventListener('click', () => { $('#guideModal').hidden = true; store.set('loopst-guided', true); ensureAudio().then(renderLat); });
+function chooseLevel(lv) { $('#guideModal').hidden = true; store.set('loopst-guided2', true); S.level = lv; saveSettings(); applyLevel(); ensureAudio().then(renderLat); }
+$('#guideOk').addEventListener('click', () => chooseLevel('easy'));
+$('#guidePro').addEventListener('click', () => chooseLevel('pro'));
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (!$('#humModal').hidden) closeHum(); $('#askModal').hidden = true; $('#guideModal').hidden = true; }
   if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)) { e.preventDefault(); togglePlay(); }
@@ -1203,9 +1287,182 @@ window.addEventListener('resize', () => {
   if (H) drawRoll();
 });
 
+// ================= 쉬운 모드 / 전체 기능 =================
+function applyLevel() {
+  const easy = S.level !== 'pro';
+  document.body.classList.toggle('lvl-easy', easy);
+  $$('#levelSeg button').forEach(b => b.classList.toggle('on', b.dataset.level === (easy ? 'easy' : 'pro')));
+  if (easy && !S.locked) {
+    S.mode = 'beat';
+    if (![75, 95, 120].includes(S.bpm)) S.bpm = 95;
+    if (![1, 2, 4].includes(S.bars)) S.bars = 2;
+  }
+  renderSetup(); renderMission(); renderDeck(); kbBuild();
+}
+$('#levelSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-level]'); if (!b) return;
+  S.level = b.dataset.level; saveSettings(); applyLevel();
+  toast(S.level === 'pro' ? '전체 기능을 켰어요. 세부 설정이 모두 보여요' : '쉬운 모드예요. 꼭 필요한 것만 보여요');
+});
+$('#easyBpm').addEventListener('click', e => { const b = e.target.closest('[data-bpm]'); if (!b || S.locked) return; S.mode = 'beat'; setBpm(+b.dataset.bpm); });
+$('#easyBars').addEventListener('click', e => { const b = e.target.closest('[data-bars]'); if (!b || S.locked) return; S.mode = 'beat'; S.bars = +b.dataset.bars; saveSettings(); renderSetup(); });
+$('#contRec').checked = S.contRec;
+$('#contRec').addEventListener('change', e => { S.contRec = e.target.checked; saveSettings(); if (S.contRec) toast('녹음을 한 번 누르면 "그만 쌓기"를 누를 때까지 바퀴마다 새 층이 생겨요'); });
+
+// 따라 하기 (쉬운 모드)
+const goTo = sel => { const el = $(sel); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+let missionActs = [];
+function missionSteps() {
+  const t = S.tracks;
+  return [
+    { title: '비트 깔기', done: t.length > 0,
+      text: '먼저 계속 반복될 바탕을 깔아요. 버튼을 누르면 기본 비트가 깔리고 멈출 때까지 빙글빙글 반복돼요.',
+      acts: [['🥁 기본 비트 깔기', () => libAdd(Synth.LIB[0]), 'primary'], ['다른 소리 고르기', () => goTo('#libCard')]] },
+    { title: '내 소리 한 층 쌓기', done: t.some(x => x.kind === 'mic' || x.kind === 'file'),
+      text: '녹음 버튼을 누르면 "4, 3, 2, 1" 다음에 "시작!"이 떠요. 그때부터 비트에 맞춰 박수를 치거나 입으로 "둥 둥 탁" 소리를 내 보세요. 한 층 길이가 지나면 저절로 멈추고, 방금 낸 소리가 비트와 같이 반복돼요.',
+      acts: [['● 녹음해서 쌓기', () => { goTo('#deck'); onRecButton('mic'); }, 'primary']] },
+    { title: '멜로디 올리기', done: t.some(x => x.kind === 'keys' || x.kind === 'hum'),
+      text: '건반을 눌러 마음에 드는 음을 찾은 뒤 "건반 녹음"으로 쌓거나, 흥얼거린 멜로디를 피아노·바이올린 소리로 바꿔 쌓아요.',
+      acts: [['🎹 건반으로 가기', () => goTo('#kbCard'), 'primary'], ['🎵 흥얼거려서 쌓기', () => { goTo('#deck'); onRecButton('hum'); }]] },
+    { title: '층별로 들어 보기', done: S.didTour,
+      text: '1층만 → 1~2층 → 1~3층… 순서로 한 바퀴씩 들려줘요. 내 음악이 어떻게 쌓였는지 확인해 보세요.',
+      acts: [['👂 1층부터 차례로 듣기', () => { goTo('#layersCard'); startTour(); }, 'primary']] },
+    { title: '저장하거나 보내기', done: S.didExport,
+      text: '완성한 루프를 파일로 저장하거나 친구에게 보내요.',
+      acts: [['💾 저장하러 가기', () => goTo('#saveCard'), 'primary']] },
+  ];
+}
+function renderMission() {
+  const steps = missionSteps(), cur = steps.findIndex(x => !x.done);
+  const doneN = steps.filter(x => x.done).length;
+  $('#missionCount').textContent = `${doneN} / ${steps.length}`;
+  missionActs = [];
+  const html = steps.map((st, i) => {
+    const cls = st.done ? 'done' : i === cur ? 'now' : 'later';
+    const acts = st.acts.map(([label, fn, kind]) => { missionActs.push(fn); return `<button type="button" class="btn small${kind ? ' ' + kind : ''}" data-mact="${missionActs.length - 1}">${label}</button>`; }).join('');
+    return `<li class="step ${cls}"><span class="no">${st.done ? '✓' : i + 1}</span><div><div class="t">${st.title}</div><p>${st.text}</p><div class="acts">${acts}</div></div></li>`;
+  }).join('');
+  $('#steps').innerHTML = html + (cur < 0 ? '<li class="finale">🎉 첫 루프 완성! 이제 자유롭게 층을 더 쌓아 보세요. 익숙해지면 위의 <b>전체 기능</b>을 눌러 빠르기, 조성, 연속 쌓기 같은 세부 기능도 써 보세요.</li>' : '');
+}
+$('#steps').addEventListener('click', e => { const b = e.target.closest('[data-mact]'); if (b) missionActs[+b.dataset.mact](); });
+
+// ================= 건반 =================
+const KB = { inst: S.kbInst, oct: 4, voices: new Map(), ptr: new Map(), held: {}, keys: new Map(), lo: 60 };
+{ const i = Synth.HUM_INSTS.find(x => x.id === KB.inst); if (!i) KB.inst = 'piano'; KB.oct = i ? i.oct : 4; }
+const NOTE_EN = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const noteLabel = m => `${NOTE_KO[mod(m, 12)]} · ${NOTE_EN[mod(m, 12)]}${Math.floor(m / 12) - 1}`;
+function kbBuild() {
+  const box = $('#kbKeys');
+  const w = box.clientWidth || 360;
+  const nW = Math.max(8, Math.min(22, Math.floor(w / 40)));
+  const start = 12 * (KB.oct + 1);
+  const whites = [];
+  for (let m = start; whites.length < nW; m++) if (![1, 3, 6, 8, 10].includes(mod(m, 12))) whites.push(m);
+  const ww = 100 / nW;
+  let html = whites.map(m => `<div class="w${mod(m, 12) === 0 ? ' home' : ''}" data-m="${m}">${NOTE_KO[mod(m, 12)]}${mod(m, 12) === 0 ? `<small>C${Math.floor(m / 12) - 1}</small>` : ''}</div>`).join('');
+  whites.forEach((m, i) => {
+    if (i < whites.length - 1 && [0, 2, 5, 7, 9].includes(mod(m, 12))) {
+      html += `<div class="b" data-m="${m + 1}" style="left:calc(${((i + 1) * ww).toFixed(3)}% - ${(ww * 0.3).toFixed(3)}%);width:${(ww * 0.6).toFixed(3)}%">${NOTE_KO[mod(m + 1, 12)]}</div>`;
+    }
+  });
+  box.innerHTML = html;
+  KB.keys = new Map([...box.querySelectorAll('[data-m]')].map(el => [+el.dataset.m, el]));
+  KB.lo = start;
+  $('#kbOct').textContent = KB.oct;
+  KB.voices.forEach((_, m) => KB.keys.get(m)?.classList.add('on'));
+}
+function renderKbInsts() {
+  const groups = [...new Set(Synth.HUM_INSTS.map(i => i.group))];
+  $('#kbInsts').innerHTML = groups.map(g => `<div class="grp"><span>${g}</span>${Synth.HUM_INSTS.filter(i => i.group === g)
+    .map(i => `<button type="button" class="chip${i.id === KB.inst ? ' on' : ''}" data-kbinst="${i.id}">${i.name}</button>`).join('')}</div>`).join('');
+}
+const keyPos = r => ctx.currentTime - (ctx.outputLatency || 0) - 0.015 - r.recStart;
+function kbOn(m) {
+  if (!ctx) ensureAudio();
+  if (!ctx) return;
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
+  if (KB.voices.has(m)) kbOff(m);
+  const out = ctx.createGain(); out.connect(master);
+  Synth.inst[KB.inst](ctx, out, ctx.currentTime + 0.003, m, 6, 0.85);
+  KB.voices.set(m, out);
+  KB.keys.get(m)?.classList.add('on');
+  $('#kbNow').textContent = noteLabel(m);
+  const r = S.rec;
+  if (r && r.kind === 'keys') {
+    const pos = keyPos(r);
+    if (pos >= -0.2 && pos < r.end - r.recStart) r.open[m] = { t: Math.max(0, pos), m, v: 0.85 };
+  }
+}
+function kbOff(m) {
+  const out = KB.voices.get(m); if (!out) return;
+  KB.voices.delete(m);
+  out.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+  setTimeout(() => out.disconnect(), 800);
+  KB.keys.get(m)?.classList.remove('on');
+  const r = S.rec;
+  if (r && r.kind === 'keys' && r.open[m]) {
+    const n = r.open[m]; delete r.open[m];
+    n.d = Math.max(0.06, Math.min(keyPos(r), r.end - r.recStart) - n.t);
+    r.notes.push(n);
+  }
+}
+const kbEl = $('#kbKeys');
+kbEl.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-m]'); if (!el) return;
+  e.preventDefault();
+  try { kbEl.setPointerCapture(e.pointerId); } catch (err) { /* 괜찮아요 */ }
+  const m = +el.dataset.m; KB.ptr.set(e.pointerId, m); kbOn(m);
+});
+kbEl.addEventListener('pointermove', e => {
+  if (!KB.ptr.has(e.pointerId)) return;
+  const hit = document.elementFromPoint(e.clientX, e.clientY);
+  const el = hit && hit.closest ? hit.closest('#kbKeys [data-m]') : null;
+  const m = el ? +el.dataset.m : null, cur = KB.ptr.get(e.pointerId);
+  if (m !== cur) { if (cur != null) kbOff(cur); if (m != null) kbOn(m); KB.ptr.set(e.pointerId, m); }
+});
+['pointerup', 'pointercancel'].forEach(ev => kbEl.addEventListener(ev, e => {
+  const cur = KB.ptr.get(e.pointerId); KB.ptr.delete(e.pointerId); if (cur != null) kbOff(cur);
+}));
+kbEl.addEventListener('contextmenu', e => e.preventDefault());
+const KEYMAP = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14 };
+document.addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k in KEYMAP && !KB.held[k] && $('#humModal').hidden) { const m = KB.lo + KEYMAP[k]; KB.held[k] = m; kbOn(m); }
+});
+document.addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (KB.held[k] != null) { kbOff(KB.held[k]); delete KB.held[k]; } });
+$('#kbInsts').addEventListener('click', e => {
+  const b = e.target.closest('[data-kbinst]'); if (!b) return;
+  KB.inst = b.dataset.kbinst; S.kbInst = KB.inst; saveSettings();
+  KB.oct = Synth.HUM_INSTS.find(i => i.id === KB.inst).oct;
+  renderKbInsts(); kbBuild();
+  $('#kbNow').textContent = `${b.textContent} 골랐어요`;
+});
+$('#kbUp').addEventListener('click', () => { if (KB.oct < 6) { KB.oct++; kbBuild(); } });
+$('#kbDown').addEventListener('click', () => { if (KB.oct > 1) { KB.oct--; kbBuild(); } });
+$('#kbRec').addEventListener('click', () => onRecButton('keys'));
+$('#kbQuant').checked = S.kbQuant;
+$('#kbQuant').addEventListener('change', e => { S.kbQuant = e.target.checked; saveSettings(); });
+let kbResizeT = 0;
+window.addEventListener('resize', () => { clearTimeout(kbResizeT); kbResizeT = setTimeout(kbBuild, 150); });
+
+// 새 버전이 오면 알아서 바꿔요
+if ('serviceWorker' in navigator) {
+  const hadCtl = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadCtl || reloaded) return;
+    if (!S.tracks.length && !S.rec) { reloaded = true; location.reload(); }
+    else toast('새 버전이 나왔어요. 지금 작업을 저장한 뒤 앱을 다시 열면 바뀌어요');
+  });
+}
+
 // 시작
-renderSetup(); renderDeck(); renderTracks(); renderLib(); renderLat();
-if (!store.get('loopst-guided', false)) $('#guideModal').hidden = false;
+$('#verText').textContent = APP_VER;
+renderKbInsts();
+applyLevel();
+renderDeck(); renderTracks(); renderLib(); renderLat();
+if (!store.get('loopst-guided2', false)) $('#guideModal').hidden = false;
 
 // 테스트용 내부 접근 (화면에는 영향 없음)
-window.__ls = { S, T, plan, lock, ensureAudio, makeTrack, addTrack, libAdd, openHum, finishRecord, get ctx() { return ctx; }, get H() { return H; } };
+window.__ls = { S, T, KB, kbOn, kbOff, plan, lock, ensureAudio, makeTrack, addTrack, libAdd, openHum, finishRecord, get ctx() { return ctx; }, get H() { return H; } };

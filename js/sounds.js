@@ -172,6 +172,34 @@ const Synth = (() => {
       const xs = [['sawtooth', -7], ['square', 7]].map(([ty, dt]) => { const x = osc(c, ty, f); x.detune.value = dt; x.connect(lp); x.start(t); x.stop(stop); return x; });
       vibrato(c, t, 5.5, f * 0.004, 0.25, xs.map(x => x.frequency), stop);
     },
+    clarinet(c, out, t, m, d, v) {
+      const f = mtof(m), att = 0.05, rel = 0.1, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
+      const g = c.createGain(), lvl = 0.13 * v;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(lvl, t + att);
+      g.gain.setValueAtTime(lvl, end); g.gain.linearRampToValueAtTime(0, end + rel);
+      const lp = filt(c, 'lowpass', Math.min(2600, f * 6), 0.7), pk = filt(c, 'peaking', 1500, 1, 3);
+      g.connect(lp).connect(pk).connect(out);
+      const x = osc(c, 'square', f), x2 = osc(c, 'triangle', f), g2 = c.createGain(); g2.gain.value = 0.6;
+      x.connect(g); x2.connect(g2).connect(g);
+      [x, x2].forEach(o => { o.start(t); o.stop(stop); });
+      vibrato(c, t, 4.8, f * 0.003, 0.3, [x.frequency, x2.frequency], stop);
+      const n = noise(c), bp = filt(c, 'bandpass', Math.min(f * 3, 6000), 1.2), ng = c.createGain(); ng.gain.value = 0.04;
+      n.connect(bp).connect(ng).connect(g); n.start(t); n.stop(stop);
+    },
+    trumpet(c, out, t, m, d, v) {
+      const f = mtof(m), att = 0.035, rel = 0.09, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
+      const g = c.createGain(), lvl = 0.12 * v;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(lvl, t + att);
+      g.gain.setTargetAtTime(lvl * 0.8, t + att, 0.1);
+      g.gain.setValueAtTime(lvl * 0.8, end); g.gain.linearRampToValueAtTime(0, end + rel);
+      const lp = filt(c, 'lowpass', 400, 1.5), pk = filt(c, 'peaking', 1200, 1.2, 5);
+      lp.frequency.setValueAtTime(400, t);
+      lp.frequency.linearRampToValueAtTime(1500 + 2500 * v, t + 0.06);
+      lp.frequency.setTargetAtTime(1900, t + 0.06, 0.2);
+      g.connect(pk).connect(lp).connect(out);
+      const xs = [-4, 4].map(dt => { const x = osc(c, 'sawtooth', f); x.detune.setValueAtTime(dt - 35, t); x.detune.linearRampToValueAtTime(dt, t + 0.05); x.connect(g); x.start(t); x.stop(stop); return x; });
+      vibrato(c, t, 5.3, f * 0.006, 0.25, xs.map(x => x.frequency), stop);
+    },
     bass(c, out, t, m, d, v) {
       const f = mtof(m), end = t + Math.max(d, 0.06), stop = end + 0.12;
       const lp = filt(c, 'lowpass', 600, 1), g = c.createGain();
@@ -204,14 +232,17 @@ const Synth = (() => {
   };
 
   // 허밍 변환에서 고를 수 있는 악기
+  // 허밍 변환과 건반에서 고를 수 있는 악기 (oct: 건반을 처음 열 때 높이)
   const HUM_INSTS = [
-    { id: 'piano', name: '피아노', center: 67 },
-    { id: 'violin', name: '바이올린', center: 74 },
-    { id: 'cello', name: '첼로', center: 52 },
-    { id: 'flute', name: '플루트', center: 79 },
-    { id: 'musicbox', name: '오르골', center: 84 },
-    { id: 'synth', name: '신스', center: 69 },
-    { id: 'bass', name: '베이스', center: 40 },
+    { id: 'piano', name: '피아노', center: 67, group: '건반', oct: 4 },
+    { id: 'musicbox', name: '오르골', center: 84, group: '건반', oct: 5 },
+    { id: 'violin', name: '바이올린', center: 74, group: '현악기', oct: 4 },
+    { id: 'cello', name: '첼로', center: 52, group: '현악기', oct: 3 },
+    { id: 'flute', name: '플루트', center: 79, group: '관악기', oct: 5 },
+    { id: 'clarinet', name: '클라리넷', center: 67, group: '관악기', oct: 4 },
+    { id: 'trumpet', name: '트럼펫', center: 70, group: '관악기', oct: 4 },
+    { id: 'synth', name: '신스', center: 69, group: '그 밖에', oct: 4 },
+    { id: 'bass', name: '베이스', center: 40, group: '그 밖에', oct: 2 },
   ];
 
   // ---------- 화음 (조성에 맞춰) ----------
