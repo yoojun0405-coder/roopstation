@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '13 (2026-12-09)';
+const APP_VER = '14 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -235,6 +235,7 @@ function undo() {
   if (u.t === 'add') { u.plan = S.locked; removeTrack(u.tr, false); toast(`"${u.tr.name}" 층을 뺐어요`); }
   else if (u.t === 'del') { addTrack(u.tr, Math.min(u.idx, S.tracks.length), false); toast(`"${u.tr.name}" 층을 되살렸어요`); }
   else if (u.t === 'swap') { replaceTrack(u.newTr, u.oldTr, false); toast('악기로 바꾸기 전으로 돌렸어요'); }
+  else if (u.t === 'edit') { setTrackData(u.tr, u.data, u.notes); toast(`"${u.tr.name}" 층을 고치기 전으로 돌렸어요`); }
   else if (u.t === 'clear') { S.locked = u.plan; renderSetup(); u.list.forEach(tr => addTrack(tr, S.tracks.length, false)); toast('지운 층을 모두 되살렸어요'); }
   renderTracks(); renderSetup();
 }
@@ -787,6 +788,277 @@ $('#impAdd').addEventListener('click', impAdd);
   ['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, () => { drag = false; }));
 }
 
+// ================= 층 고치기 (소리 위치·크기) =================
+// 녹음한 층: 소리가 시작하는 곳마다 덩어리로 나눠 옮기거나 크기를 바꿔요.
+// 건반·허밍 층: 음표 하나하나를 옮기고, 높이·세기를 바꿔요.
+let ED = null;
+const SNAPS = { q16: ['16분음표', 1 / 4], q8: ['8분음표', 1 / 2], q4: ['1박', 1], free: ['자유롭게', 0] };
+function edStep() { const f = SNAPS[ED.snap][1]; return f ? ED.P.beat * f : 0.01; }
+function makeSegs(d, P) {
+  const L = d.length, sr = P.sr, pre = Math.round(sr * 0.012);
+  let on = detectOnsets(d, sr).map(o => mod(Math.round(o.t * sr) - pre, L)).sort((a, b) => a - b);
+  const keep = [];
+  on.forEach(x => { if (!keep.length || x - keep[keep.length - 1] > sr * 0.05) keep.push(x); });
+  if (keep.length > 1 && keep[0] + L - keep[keep.length - 1] < sr * 0.05) keep.pop();
+  if (!keep.length) keep.push(0);
+  return keep.map((b, i) => {
+    const next = i < keep.length - 1 ? keep[i + 1] : keep[0] + L;
+    return { b0: b, len: next - b, pos: b, gain: 1, pre };
+  });
+}
+function renderSegs() {
+  const d = ED.orig, L = d.length, out = new Float32Array(L), h = 64;
+  ED.segs.forEach(sg => {
+    if (sg.gain <= 0) return;
+    const start = sg.b0 - h, n = sg.len + 2 * h, dst = sg.pos - h + ED.shift;
+    for (let k = 0; k < n; k++) {
+      let w = 1;
+      if (k < 2 * h) w = k / (2 * h); else if (k >= n - 2 * h) w = (n - k) / (2 * h);
+      const si = ((start + k) % L + L) % L, di = ((dst + k) % L + L) % L;
+      out[di] += d[si] * w * sg.gain;
+    }
+  });
+  return out;
+}
+function rmsOf(d) { let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i]; return Math.sqrt(s / d.length); }
+async function renderEdNotes() {
+  const fn = Synth.inst[ED.tr.inst];
+  const notes = ED.notes.filter(n => !n.del).map(n => ({ ...n, t: mod(n.t + ED.shiftT, ED.P.Ld) }));
+  const raw = await Synth.renderLoop(ED.P, (c, o) => notes.forEach(n => fn(c, o, n.t, n.m, n.d, n.v)));
+  for (let i = 0; i < raw.length; i++) raw[i] *= ED.k;
+  return { data: raw, notes };
+}
+function setTrackData(tr, data, notes) {
+  tr.data = data;
+  const b = ctx.createBuffer(1, data.length, S.locked.sr); b.copyToChannel(data, 0); tr.buf = b;
+  tr.notes = notes || null;
+  tr.onsets = notes ? notes.map(n => ({ t: n.t, s: Math.min(1, n.v) })) : detectOnsets(data, S.locked.sr);
+  tr._stored = false;
+  if (T.playing && tr.src) startSrcLive(tr);
+  const el = document.querySelector(`#tracks .track[data-id="${tr.id}"] canvas`);
+  if (el) drawWave(el, tr);
+  layoutGhost(); scheduleSave();
+}
+async function openEditor(tr) {
+  if (S.rec) { toast('녹음이 끝난 뒤에 고칠 수 있어요'); return; }
+  await ensureAudio();
+  const P = S.locked;
+  const isNotes = !!(tr.notes && tr.notes.length && tr.inst && Synth.inst[tr.inst]);
+  ED = { tr, P, isNotes, snap: store.get('loopst-snap', 'q16'), sel: -1, shift: 0, shiftT: 0, changed: false,
+    before: { data: tr.data, notes: tr.notes ? tr.notes.map(n => ({ ...n })) : null } };
+  if (isNotes) {
+    ED.notes = tr.notes.map(n => ({ ...n, v: n.v ?? 0.85, _o: { ...n, v: n.v ?? 0.85 } }));
+    ED.k = 1;
+    const fn = Synth.inst[tr.inst];
+    const raw = await Synth.renderLoop(P, (c, o) => tr.notes.forEach(n => fn(c, o, n.t, n.m, n.d, n.v ?? 0.85)));
+    const r0 = rmsOf(raw); ED.k = r0 ? rmsOf(tr.data) / r0 : 1;
+  } else {
+    ED.orig = tr.data;
+    ED.segs = makeSegs(tr.data, P);
+  }
+  $('#edTitle').textContent = `${S.tracks.indexOf(tr) + 1}층 · ${tr.name} 고치기`;
+  $('#edHint').textContent = isNotes
+    ? '음표를 눌러 고른 뒤 끌어서 옮기거나(위아래로 끌면 높이), 아래 버튼으로 바꿔요. 바꾸는 대로 바로 들려요.'
+    : `이 층에서 소리 덩어리 ${ED.segs.length}개를 찾았어요. 덩어리를 눌러 고른 뒤 끌어서 옮기거나 아래 버튼으로 크기를 바꿔요. 바꾸는 대로 바로 들려요.`;
+  $$('.ed-note-only').forEach(el => { el.hidden = !isNotes; });
+  $('#edSnap').value = ED.snap;
+  $('#edSolo').classList.toggle('on', tr.solo);
+  $('#edModal').hidden = false;
+  if (!T.playing && S.tracks.length) startTransport(ctx.currentTime + 0.06);
+  edDraw(); edInfo();
+}
+let edApplyT = 0;
+function edChanged() { ED.changed = true; edDraw(); edInfo(); clearTimeout(edApplyT); edApplyT = setTimeout(edApply, 60); }
+async function edApply() {
+  if (!ED) return;
+  const E = ED;
+  if (E.isNotes) { const r = await renderEdNotes(); if (ED === E) setTrackData(E.tr, r.data, r.notes); }
+  else setTrackData(E.tr, renderSegs(), null);
+}
+function edItems() { return ED.isNotes ? ED.notes : ED.segs; }
+function posLabel(t) {
+  const P = ED.P, x = mod(t, P.Ld), b = Math.floor(x / P.beat + 1e-6);
+  const sub = Math.round((x - b * P.beat) / (P.beat / 4));
+  return `${Math.floor(b / 4) + 1}마디 ${b % 4 + 1}박${sub > 0 && sub < 4 ? ` + ${sub}/4박` : ''}`;
+}
+function edInfo() {
+  const it = edItems()[ED.sel];
+  const has = !!it;
+  $$('#edTools [data-ed]').forEach(b => { if (b.dataset.ed !== 'solo') b.disabled = !has; });
+  if (!has) { $('#edSel').textContent = '소리를 눌러 골라 주세요'; $('#edGain').textContent = ''; return; }
+  if (ED.isNotes) {
+    $('#edSel').textContent = `${NOTE_KO[mod(it.m, 12)]} (${NOTE_EN[mod(it.m, 12)]}${Math.floor(it.m / 12) - 1}) · ${posLabel(it.t + ED.shiftT)}${it.del ? ' · 지움' : ''}`;
+    $('#edGain').textContent = `${Math.round(it.v / 0.85 * 100)}%`;
+  } else {
+    $('#edSel').textContent = `${ED.sel + 1}번째 소리 · ${posLabel((it.pos + it.pre + ED.shift) / ED.P.sr)}${it.gain <= 0 ? ' · 지움' : ''}`;
+    $('#edGain').textContent = `${Math.round(it.gain * 100)}%`;
+  }
+}
+function edDraw() {
+  const cv = $('#edCanvas'), dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 560, h = cv.clientHeight || 150;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const css = getComputedStyle(document.documentElement), col = k => css.getPropertyValue(k).trim();
+  const P = ED.P, tr = ED.tr;
+  g.clearRect(0, 0, w, h);
+  const sub = P.bars * 16;
+  for (let i = 0; i <= sub; i++) {
+    g.fillStyle = col('--line');
+    g.globalAlpha = i % 16 === 0 ? 1 : i % 4 === 0 ? 0.6 : 0.2;
+    g.fillRect(Math.round(i / sub * w), 0, i % 16 === 0 ? 2 : 1, h);
+  }
+  g.globalAlpha = 1; g.fillStyle = col('--muted'); g.font = '600 10px "JetBrains Mono", monospace';
+  for (let b = 0; b < P.bars; b++) g.fillText(String(b + 1), b / P.bars * w + 4, 11);
+  if (ED.isNotes) {
+    const live = ED.notes.filter(n => !n.del);
+    const ms = (live.length ? live : ED.notes).map(n => n.m);
+    const lo = Math.min(...ms) - 3, hi = Math.max(...ms) + 3, span = Math.max(10, hi - lo);
+    ED.lane = (h - 16) / span; ED.lo = lo; ED.hi = hi;
+    const y = m => 14 + (hi - m) * ED.lane;
+    ED.notes.forEach((n, i) => {
+      const t = mod(n.t + ED.shiftT, P.Ld), x = t / P.Ld * w, nw = Math.max(6, n.d / P.Ld * w - 1), ny = y(n.m) - ED.lane / 2, nh = Math.max(8, ED.lane * 0.85);
+      g.globalAlpha = n.del ? 0.15 : 0.35 + 0.65 * Math.min(1, n.v);
+      g.fillStyle = tr.color;
+      [0, -w].forEach(off => g.fillRect(x + off, ny, nw, nh));
+      if (i === ED.sel) { g.globalAlpha = 1; g.strokeStyle = col('--fg'); g.lineWidth = 2; g.strokeRect(x, ny, nw, nh); }
+      if (nw > 22 && !n.del) { g.globalAlpha = 1; g.fillStyle = col('--bg'); g.font = '700 10px "IBM Plex Sans KR", sans-serif'; g.fillText(NOTE_KO[mod(n.m, 12)], x + 3, ny + nh / 2 + 4); }
+    });
+  } else {
+    const d = ED.orig, L = d.length;
+    let pk = 0; for (let i = 0; i < L; i += 8) pk = Math.max(pk, Math.abs(d[i]));
+    const mid = 16 + (h - 20) / 2, amp = (h - 24) / 2;
+    ED.segs.forEach((sg, i) => {
+      const x0 = mod(sg.pos + ED.shift, L) / L * w, sw = Math.max(3, sg.len / L * w);
+      [0, -w].forEach(off => {
+        const xs = x0 + off;
+        if (xs > w || xs + sw < 0) return;
+        g.globalAlpha = i === ED.sel ? 0.32 : 0.12; g.fillStyle = tr.color; g.fillRect(xs, 15, sw, h - 16);
+        g.globalAlpha = sg.gain <= 0 ? 0.15 : 0.9;
+        const per = sg.len / sw;
+        for (let px = 0; px < sw; px++) {
+          let m = 0; const s0 = sg.b0 + Math.floor(px * per), s1 = sg.b0 + Math.floor((px + 1) * per);
+          for (let k = s0; k < s1; k += 4) m = Math.max(m, Math.abs(d[((k % L) + L) % L]));
+          const bh = Math.max(1, m / (pk || 1) * amp * Math.min(2, sg.gain));
+          g.fillRect(xs + px, mid - bh, 1, bh * 2);
+        }
+        // 덩어리 시작 표시
+        g.globalAlpha = 0.9; g.fillStyle = tr.color;
+        g.beginPath(); g.moveTo(xs, 15); g.lineTo(xs + 7, 15); g.lineTo(xs, 23); g.closePath(); g.fill();
+        g.fillRect(xs, 15, 1.5, h - 16);
+        if (i === ED.sel) { g.globalAlpha = 1; g.strokeStyle = col('--fg'); g.lineWidth = 2; g.strokeRect(xs + 1, 16, sw - 2, h - 18); }
+      });
+      g.globalAlpha = 1;
+    });
+  }
+  g.globalAlpha = 1;
+}
+function edHit(x, yy) {
+  const w = $('#edCanvas').clientWidth, P = ED.P;
+  if (ED.isNotes) {
+    let best = -1, bd = 1e9;
+    ED.notes.forEach((n, i) => {
+      const t = mod(n.t + ED.shiftT, P.Ld), x0 = t / P.Ld * w, x1 = x0 + Math.max(10, n.d / P.Ld * w);
+      const ny = 14 + (ED.hi - n.m) * ED.lane;
+      const inX = x >= x0 - 6 && x <= x1 + 6, dy = Math.abs(yy - ny);
+      if (inX && dy < Math.max(14, ED.lane) && dy < bd) { bd = dy; best = i; }
+    });
+    return best;
+  }
+  const L = ED.orig.length, t = x / w * L;
+  let best = -1;
+  ED.segs.forEach((sg, i) => { const p = mod(sg.pos + ED.shift, L); const rel = mod(t - p, L); if (rel <= sg.len && (best < 0 || rel < mod(t - mod(ED.segs[best].pos + ED.shift, L), L))) best = i; });
+  return best;
+}
+function edMove(dir) {
+  const it = edItems()[ED.sel]; if (!it) return;
+  const st = edStep();
+  if (ED.isNotes) it.t = mod(it.t + dir * st, ED.P.Ld);
+  else it.pos = mod(it.pos + Math.round(dir * st * ED.P.sr), ED.orig.length);
+  edChanged();
+}
+{
+  const cv = $('#edCanvas');
+  let drag = null;
+  cv.addEventListener('pointerdown', e => {
+    if (!ED) return;
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const i = edHit(x, y);
+    ED.sel = i; edDraw(); edInfo();
+    if (i < 0) return;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 괜찮아요 */ }
+    const it = edItems()[i];
+    drag = { x, y, t: ED.isNotes ? it.t : it.pos, m: it.m, moved: false };
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drag || !ED) return;
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, w = r.width;
+    const it = edItems()[ED.sel], P = ED.P, st = edStep();
+    if (Math.abs(x - drag.x) < 4 && Math.abs(y - drag.y) < 4 && !drag.moved) return;
+    drag.moved = true;
+    const dt = (x - drag.x) / w * P.Ld;
+    if (ED.isNotes) {
+      it.t = mod(Math.round((drag.t + dt) / st) * st, P.Ld);
+      it.m = Math.max(24, Math.min(100, drag.m + Math.round(-(y - drag.y) / Math.max(6, ED.lane))));
+    } else {
+      const onset = (drag.t + it.pre) / P.sr + dt;
+      it.pos = mod(Math.round((Math.round(onset / st) * st) * P.sr) - it.pre, ED.orig.length);
+    }
+    ED.changed = true; edDraw(); edInfo();
+  });
+  ['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, () => { if (drag && drag.moved) edChanged(); drag = null; }));
+}
+$('#edTools').addEventListener('click', e => {
+  const b = e.target.closest('[data-ed]'); if (!b || !ED) return;
+  const a = b.dataset.ed, it = edItems()[ED.sel];
+  if (a === 'solo') { ED.tr.solo = !ED.tr.solo; b.classList.toggle('on', ED.tr.solo); applyGains(); renderTracks(); return; }
+  if (!it) return;
+  if (a === 'left') edMove(-1);
+  else if (a === 'right') edMove(1);
+  else if (a === 'up' && ED.isNotes) { it.m = Math.min(100, it.m + 1); edChanged(); }
+  else if (a === 'down' && ED.isNotes) { it.m = Math.max(24, it.m - 1); edChanged(); }
+  else if (a === 'quiet' || a === 'loud') {
+    const d = a === 'loud' ? 1 : -1;
+    if (ED.isNotes) { it.del = false; it.v = Math.max(0.1, Math.min(1.7, Math.round((it.v + d * 0.17) * 100) / 100)); }
+    else it.gain = Math.max(0, Math.min(2, Math.round((it.gain + d * 0.2) * 10) / 10));
+    edChanged();
+  }
+  else if (a === 'del') { if (ED.isNotes) it.del = !it.del; else it.gain = it.gain > 0 ? 0 : 1; edChanged(); }
+  else if (a === 'reset') { if (ED.isNotes) { Object.assign(it, it._o); it.del = false; } else { it.pos = it.b0; it.gain = 1; } edChanged(); }
+});
+$('#edShift').addEventListener('click', e => {
+  const b = e.target.closest('[data-shift]'); if (!b || !ED) return;
+  const a = b.dataset.shift, st = edStep();
+  if (a === 'reset') {
+    ED.shift = 0; ED.shiftT = 0;
+    if (ED.isNotes) ED.notes.forEach(n => { Object.assign(n, n._o); n.del = false; });
+    else ED.segs.forEach(sg => { sg.pos = sg.b0; sg.gain = 1; });
+  } else {
+    const dir = a === 'left' ? -1 : 1;
+    if (ED.isNotes) ED.shiftT = mod(ED.shiftT + dir * st, ED.P.Ld);
+    else ED.shift = mod(ED.shift + Math.round(dir * st * ED.P.sr), ED.orig.length);
+  }
+  edChanged();
+});
+$('#edSnap').addEventListener('change', e => { if (!ED) return; ED.snap = e.target.value; store.set('loopst-snap', ED.snap); });
+async function closeEditor(keep) {
+  if (!ED) return;
+  clearTimeout(edApplyT);
+  const E = ED;
+  if (keep && E.changed) {
+    await edApply();
+    pushUndo({ t: 'edit', tr: E.tr, data: E.before.data, notes: E.before.notes });
+    toast('고친 대로 저장했어요. ↩ 되돌리기로 되돌릴 수 있어요');
+  } else if (E.changed) {
+    setTrackData(E.tr, E.before.data, E.before.notes);
+  }
+  ED = null;
+  $('#edModal').hidden = true;
+  renderTracks();
+}
+$('#edDone').addEventListener('click', () => closeEditor(true));
+$('#edCancel').addEventListener('click', () => closeEditor(false));
+$('#edClose').addEventListener('click', () => closeEditor(true));
+
 // ================= 허밍 → 악기 =================
 let H = null;
 function openHum({ data, fromRec = false, srcTrack = null }) {
@@ -1194,7 +1466,7 @@ function trackEl(tr) {
       <span class="tk-state"></span>
       <span class="tk-kind">${KIND[tr.kind]}</span>
     </div>
-    <div class="tk-wave"><canvas></canvas><i class="ph"></i></div>
+    <div class="tk-wave" data-act="edit" title="눌러서 고치기"><canvas></canvas><i class="ph"></i></div>
     <div class="volrow">
       <button type="button" class="vbtn" data-act="vdown" aria-label="작게">🔉</button>
       <input type="range" class="vol" id="tkvol-${tr.id}" data-act="vol" min="0" max="1.5" step="0.05" aria-label="${esc(tr.name)} 소리 크기">
@@ -1205,6 +1477,7 @@ function trackEl(tr) {
       <button type="button" class="chip mute" data-act="mute">끄기</button>
       <button type="button" class="chip" data-act="solo">이것만 듣기</button>
       ${tr.kind === 'mic' || tr.kind === 'file' ? '<button type="button" class="chip" data-act="inst">🎹 악기로 바꾸기</button>' : ''}
+      <button type="button" class="chip" data-act="edit">✏️ 고치기</button>
       <button type="button" class="chip" data-act="del">지우기</button>
     </div>`;
   el.querySelector('.tk-name').value = tr.name;
@@ -1459,6 +1732,7 @@ $('#tracks').addEventListener('click', e => {
   else if (act === 'solo') { tr.solo = !tr.solo; tr._reviewSolo = false; }
   else if (act === 'del') { removeTrack(tr); toast(`"${tr.name}" 층을 지웠어요. ↩ 되돌리기로 살릴 수 있어요`); return; }
   else if (act === 'inst') { if (S.rec) return; openHum({ data: tr.data, srcTrack: tr }); return; }
+  else if (act === 'edit') { openEditor(tr); return; }
   else if (act === 'vdown' || act === 'vup') {
     tr.vol = Math.max(0, Math.min(1.5, Math.round((tr.vol + (act === 'vup' ? 0.1 : -0.1)) * 100) / 100));
   }
@@ -1876,4 +2150,4 @@ if (!store.get('loopst-guided2', false)) $('#guideModal').hidden = false;
 restoreSession();
 
 // 테스트용 내부 접근 (화면에는 영향 없음)
-window.__ls = { S, T, KB, kbOn, kbOff, plan, lock, ensureAudio, makeTrack, addTrack, libAdd, openHum, finishRecord, get ctx() { return ctx; }, get H() { return H; } };
+window.__ls = { S, T, KB, kbOn, kbOff, openEditor, levelTo, get ED() { return ED; }, plan, lock, ensureAudio, makeTrack, addTrack, libAdd, openHum, finishRecord, get ctx() { return ctx; }, get H() { return H; } };

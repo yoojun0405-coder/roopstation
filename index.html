@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=13">
+<link rel="stylesheet" href="css/style.css?v=14">
 </head>
 <body>
 <header class="top">
@@ -324,6 +324,52 @@
   </div>
 </div>
 
+<!-- 층 고치기 창 -->
+<div class="modal" id="edModal" hidden>
+  <div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="edTitle">
+    <div class="sheet-h">
+      <h2 id="edTitle">층 고치기</h2>
+      <button type="button" class="ghost sm" id="edClose" aria-label="닫기">✕</button>
+    </div>
+    <p class="hint-s" id="edHint"></p>
+    <div class="rollbox"><canvas id="edCanvas" class="edcanvas"></canvas></div>
+    <div class="row between wrap-row">
+      <b id="edSel" class="edsel">소리를 눌러 골라 주세요</b>
+      <span class="row"><label for="edSnap" class="lbl-inline">칸 맞추기</label>
+        <select id="edSnap">
+          <option value="q16">16분음표</option>
+          <option value="q8">8분음표</option>
+          <option value="q4">1박</option>
+          <option value="free">자유롭게</option>
+        </select></span>
+    </div>
+    <div class="edtools" id="edTools">
+      <div class="edgrp"><span class="lbl-inline">위치</span>
+        <button type="button" class="chip" data-ed="left">◀ 앞으로</button>
+        <button type="button" class="chip" data-ed="right">뒤로 ▶</button></div>
+      <div class="edgrp ed-note-only"><span class="lbl-inline">높이</span>
+        <button type="button" class="chip" data-ed="down">▼ 낮게</button>
+        <button type="button" class="chip" data-ed="up">▲ 높게</button></div>
+      <div class="edgrp"><span class="lbl-inline">크기</span>
+        <button type="button" class="chip" data-ed="quiet">🔉 작게</button>
+        <output id="edGain" class="num edgain"></output>
+        <button type="button" class="chip" data-ed="loud">🔊 크게</button></div>
+      <div class="edgrp">
+        <button type="button" class="chip" data-ed="del">🗑 지우기/살리기</button>
+        <button type="button" class="chip" data-ed="reset">↺ 이 소리 원래대로</button>
+        <button type="button" class="chip" data-ed="solo" id="edSolo">🎧 이 층만 듣기</button></div>
+    </div>
+    <div class="edgrp" id="edShift"><span class="lbl-inline">층 전체</span>
+      <button type="button" class="chip" data-shift="left">◀ 전체 앞으로</button>
+      <button type="button" class="chip" data-shift="right">전체 뒤로 ▶</button>
+      <button type="button" class="chip" data-shift="reset">↺ 전부 원래대로</button></div>
+    <div class="sheet-btns">
+      <button type="button" class="btn small" id="edCancel">취소</button>
+      <button type="button" class="btn small primary" id="edDone">완료</button>
+    </div>
+  </div>
+</div>
+
 <!-- 파일 맞추기 창 -->
 <div class="modal" id="impModal" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="impTitle">
@@ -410,8 +456,8 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/pitch.js?v=13"></script>
-<script src="js/sounds.js?v=13"></script>
-<script src="js/app.js?v=13"></script>
+<script src="js/pitch.js?v=14"></script>
+<script src="js/sounds.js?v=14"></script>
+<script src="js/app.js?v=14"></script>
 </body>
 </html>

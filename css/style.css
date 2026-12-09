@@ -306,3 +306,13 @@ body:not(.lvl-easy) .easy-only { display: none !important; }
 .imp-tempo b { color: var(--accent); }
 
 .savedat { font: 500 .72rem var(--f-body); color: var(--ok); margin-left: 6px; vertical-align: middle; }
+
+/* 층 고치기 */
+.sheet.wide { max-width: 860px; }
+.edcanvas { display: block; width: 100%; height: 170px; touch-action: none; cursor: pointer; }
+.edsel { font-size: .95rem; }
+.edtools { display: flex; flex-direction: column; gap: 8px; }
+.edgrp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.edgrp > .lbl-inline { width: 3.2em; flex: none; }
+.edgain { min-width: 3.4em; text-align: center; font-size: .85rem; color: var(--muted); }
+.tk-wave { cursor: pointer; }
