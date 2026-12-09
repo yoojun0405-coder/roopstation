@@ -110,7 +110,7 @@ const Synth = (() => {
       n.connect(bp).connect(ng).connect(bus); n.start(t); n.stop(t + 0.05);
     },
     violin(c, out, t, m, d, v, o = {}) {
-      const f = mtof(m), att = o.attack || 0.09, rel = 0.2;
+      const f = mtof(m), att = o.live ? 0.018 : (o.attack || 0.09), rel = 0.2;
       const end = t + Math.max(d, att + 0.02);
       const bus = c.createGain(), lvl = (o.level || 0.15) * v;
       bus.gain.setValueAtTime(0, t);
@@ -130,11 +130,11 @@ const Synth = (() => {
       ng.gain.value = 0.18;
       n.connect(bp).connect(ng).connect(bus); n.start(t); n.stop(stop);
     },
-    cello(c, out, t, m, d, v) {
-      inst.violin(c, out, t, m, d, v, { attack: 0.13, hp: 55, f1: 200, f2: 700, f3: 2000, lp: 2300, level: 0.2 });
+    cello(c, out, t, m, d, v, o = {}) {
+      inst.violin(c, out, t, m, d, v, { live: o.live, attack: 0.13, hp: 55, f1: 200, f2: 700, f3: 2000, lp: 2300, level: 0.2 });
     },
-    flute(c, out, t, m, d, v) {
-      const f = mtof(m), att = 0.07, rel = 0.13, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
+    flute(c, out, t, m, d, v, o = {}) {
+      const f = mtof(m), att = o.live ? 0.015 : 0.07, rel = 0.13, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
       const bus = c.createGain(), lvl = 0.22 * v;
       bus.gain.setValueAtTime(0, t); bus.gain.linearRampToValueAtTime(lvl, t + att);
       bus.gain.setValueAtTime(lvl, end); bus.gain.linearRampToValueAtTime(0, end + rel);
@@ -172,8 +172,8 @@ const Synth = (() => {
       const xs = [['sawtooth', -7], ['square', 7]].map(([ty, dt]) => { const x = osc(c, ty, f); x.detune.value = dt; x.connect(lp); x.start(t); x.stop(stop); return x; });
       vibrato(c, t, 5.5, f * 0.004, 0.25, xs.map(x => x.frequency), stop);
     },
-    clarinet(c, out, t, m, d, v) {
-      const f = mtof(m), att = 0.05, rel = 0.1, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
+    clarinet(c, out, t, m, d, v, o = {}) {
+      const f = mtof(m), att = o.live ? 0.012 : 0.05, rel = 0.1, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
       const g = c.createGain(), lvl = 0.13 * v;
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(lvl, t + att);
       g.gain.setValueAtTime(lvl, end); g.gain.linearRampToValueAtTime(0, end + rel);
@@ -186,8 +186,8 @@ const Synth = (() => {
       const n = noise(c), bp = filt(c, 'bandpass', Math.min(f * 3, 6000), 1.2), ng = c.createGain(); ng.gain.value = 0.04;
       n.connect(bp).connect(ng).connect(g); n.start(t); n.stop(stop);
     },
-    trumpet(c, out, t, m, d, v) {
-      const f = mtof(m), att = 0.035, rel = 0.09, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
+    trumpet(c, out, t, m, d, v, o = {}) {
+      const f = mtof(m), att = o.live ? 0.012 : 0.035, rel = 0.09, end = t + Math.max(d, att + 0.02), stop = end + rel + 0.05;
       const g = c.createGain(), lvl = 0.12 * v;
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(lvl, t + att);
       g.gain.setTargetAtTime(lvl * 0.8, t + att, 0.1);

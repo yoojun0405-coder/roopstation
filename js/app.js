@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '6 (2026-12-09)';
+const APP_VER = '7 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -31,7 +31,7 @@ function saveSettings() {
 }
 
 // ================= 오디오 기본 =================
-let ctx = null, master, metroOut, previewOut, tap = null, micLevel = 0;
+let ctx = null, master, metroOut, previewOut, kbOut, tap = null, micLevel = 0;
 const T = { playing: false, loopStart: 0, lastLoop: 0, tourAt: -1 };
 const M = { next: 0 };
 let preview = null;
@@ -46,6 +46,8 @@ async function ensureAudio() {
     master.connect(comp).connect(ctx.destination);
     metroOut = ctx.createGain(); metroOut.gain.value = 0.45; metroOut.connect(ctx.destination);
     previewOut = ctx.createGain(); previewOut.connect(master);
+    kbOut = ctx.createGain(); kbOut.gain.value = 0.8; kbOut.connect(ctx.destination);
+    setTimeout(showLatency, 300);
   }
   if (ctx.state !== 'running') { try { await ctx.resume(); } catch (e) { /* 다음 터치 때 다시 */ } }
   return ctx;
@@ -1045,13 +1047,17 @@ function endTourAt(t) {
 }
 setInterval(tick, 20);
 
-let recPhase = '';
+let recPhase = '', idleKey = '', lastBeat = -2;
 function frame() {
   requestAnimationFrame(frame);
   $('#micFill').style.width = `${Math.min(100, micLevel * 140)}%`;
   micLevel *= 0.96;
   const pill = $('#statusPill'), bar = $('#loopBar'), big = $('#countBig'), msg = $('#deckMsg');
   if (!ctx || !T.playing || !S.locked) {
+    const ik = [S.tracks.length, S.locked && S.locked.Ld, S.ghost, S.layerView, S.tracks.map(t => +t.mute + '' + +t.solo).join('')].join('|');
+    kbFrame(null);
+    if (ik === idleKey) return;
+    idleKey = ik; lastBeat = -2;
     pill.className = 'pill'; pill.textContent = '대기 중';
     $('#loopFill').style.width = '0'; $('#loopHead').style.left = '0';
     $('#posText').textContent = S.locked ? `0 / ${S.locked.Ld.toFixed(1)}초` : '—';
@@ -1059,9 +1065,9 @@ function frame() {
     msg.textContent = S.tracks.length ? '멈춰 있어요' : '';
     $$('#loopTicks .beat').forEach(b => b.classList.remove('now'));
     drawGhost(null);
-    kbFrame(null);
     return;
   }
+  idleKey = '';
   const P = S.locked, vnow = ctx.currentTime - (ctx.outputLatency || 0);
   const r = S.rec;
   const rel = vnow - T.loopStart;
@@ -1072,7 +1078,8 @@ function frame() {
   } else {
     $('#loopFill').style.width = `${frac * 100}%`; $('#loopHead').style.left = `${frac * 100}%`;
   }
-  $$('#loopTicks .beat').forEach((b, i) => b.classList.toggle('now', rel >= 0 && i === beatI));
+  const bNow = rel >= 0 ? beatI : -1;
+  if (bNow !== lastBeat) { lastBeat = bNow; $$('#loopTicks .beat').forEach((b, i) => b.classList.toggle('now', i === bNow)); }
   $('#tracks').style.setProperty('--ph', rel < 0 ? 0 : frac);
   drawGhost(rel < 0 ? null : frac, !!r);
   $('#posText').textContent = rel < 0 ? '준비' : `${Math.floor(beatI / 4) + 1}마디 ${beatI % 4 + 1}박 · ${pos.toFixed(1)} / ${P.Ld.toFixed(1)}초`;
@@ -1382,8 +1389,8 @@ function kbOn(m) {
   if (!ctx) return;
   if (ctx.state !== 'running') ctx.resume().catch(() => {});
   if (KB.voices.has(m)) kbOff(m);
-  const out = ctx.createGain(); out.connect(master);
-  Synth.inst[KB.inst](ctx, out, ctx.currentTime + 0.003, m, 6, 0.85);
+  const out = ctx.createGain(); out.connect(kbOut);
+  Synth.inst[KB.inst](ctx, out, ctx.currentTime, m, 6, 0.85, { live: true });
   KB.voices.set(m, out);
   KB.keys.get(m)?.classList.add('on');
   $('#kbNow').textContent = noteLabel(m);
@@ -1455,6 +1462,18 @@ if ('serviceWorker' in navigator) {
     if (!S.tracks.length && !S.rec) { reloaded = true; location.reload(); }
     else toast('새 버전이 나왔어요. 지금 작업을 저장한 뒤 앱을 다시 열면 바뀌어요');
   });
+}
+
+// 처음 아무 데나 터치하면 소리 엔진을 미리 깨워 둬서 첫 건반이 늦지 않게 해요
+document.addEventListener('pointerdown', () => { ensureAudio(); }, { once: true, capture: true });
+function showLatency() {
+  if (!ctx) return;
+  const ms = Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000);
+  const el = $('#kbLat'); if (!el || !ms) return;
+  el.hidden = false;
+  el.textContent = ms > 120
+    ? `이 기기는 누른 뒤 소리가 나기까지 약 ${ms}ms 걸려요. 블루투스 이어폰이라면 빼고 폰 스피커나 유선 이어폰으로 쓰면 훨씬 빨라져요.`
+    : `이 기기의 소리 지연: 약 ${ms}ms`;
 }
 
 // 시작
