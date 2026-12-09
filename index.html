@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=10">
+<link rel="stylesheet" href="css/style.css?v=11">
 </head>
 <body>
 <header class="top">
@@ -29,6 +29,10 @@
   </div>
 </header>
 
+<div class="inapp" id="inappBar" hidden>
+  <p><b>카카오톡 안에서 열려 있어요.</b> 여기서는 파일 저장과 공유가 막혀 있어요. 크롬이나 Safari로 열어서 써 주세요.</p>
+  <div class="row wrap-row"><button type="button" class="btn small primary" id="inappOpen">크롬/Safari로 열기</button><span class="hint-s" id="inappHow"></span></div>
+</div>
 <main class="wrap">
   <div class="col-left">
     <!-- 쉬운 모드: 따라 하기 -->
@@ -248,8 +252,8 @@
     <section class="card" id="libCard">
       <div class="card-h">
         <h2>소리 모음집</h2>
-        <label class="chip filebtn pro-only" for="fileIn">📁 내 소리 파일</label>
-        <input type="file" id="fileIn" accept="audio/*" hidden>
+        <label class="chip filebtn" for="fileIn">📁 내 소리·녹화 파일</label>
+        <input type="file" id="fileIn" accept="audio/*,video/*" hidden>
       </div>
       <p class="hint-s">모든 소리는 지금 정한 길이와 빠르기, 조성에 맞춰 만들어져요. 재생 중에 미리 들으면 지금 음악에 맞춰 같이 들려요.</p>
       <div class="seg small" id="catSeg"></div>
@@ -320,6 +324,41 @@
   </div>
 </div>
 
+<!-- 파일 맞추기 창 -->
+<div class="modal" id="impModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="impTitle">
+    <div class="sheet-h">
+      <h2 id="impTitle">불러온 소리 맞추기</h2>
+      <button type="button" class="ghost sm" id="impClose" aria-label="닫기">✕</button>
+    </div>
+    <div id="impTempo" class="imp-tempo">
+      <p class="hint-s" id="impTempoText"></p>
+      <div class="row wrap-row">
+        <button type="button" class="chip" id="impHalf">한 층 반으로</button>
+        <button type="button" class="chip" id="impDouble">한 층 두 배로</button>
+        <span class="hint-s">빠르기</span>
+        <div class="stepper"><button type="button" id="impBpmDown" aria-label="느리게">−</button><button type="button" id="impBpmUp" aria-label="빠르게">+</button></div>
+      </div>
+    </div>
+    <div class="rollbox"><canvas id="impWave" class="impwave"></canvas></div>
+    <p class="hint-s" id="impInfo"></p>
+    <div class="row between wrap-row">
+      <span class="lbl-inline">시작 위치 <output id="impStartOut" class="num"></output></span>
+      <div class="row">
+        <button type="button" class="chip" id="impBeatBack">◀ 1박</button>
+        <button type="button" class="chip" id="impBack">◀ 살짝</button>
+        <button type="button" class="chip" id="impFwd">살짝 ▶</button>
+        <button type="button" class="chip" id="impBeatFwd">1박 ▶</button>
+      </div>
+    </div>
+    <input type="range" id="impStart" min="0" max="1" step="0.005" value="0" aria-label="시작 위치">
+    <div class="sheet-btns">
+      <button type="button" class="btn small" id="impPreview">▶ 미리 듣기</button>
+      <button type="button" class="btn small primary" id="impAdd">이 부분으로 쌓기</button>
+    </div>
+  </div>
+</div>
+
 <!-- 저장 창 -->
 <div class="modal" id="saveModal" hidden>
   <div class="sheet narrow" role="dialog" aria-modal="true" aria-labelledby="saveTitle">
@@ -371,8 +410,8 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/pitch.js?v=10"></script>
-<script src="js/sounds.js?v=10"></script>
-<script src="js/app.js?v=10"></script>
+<script src="js/pitch.js?v=11"></script>
+<script src="js/sounds.js?v=11"></script>
+<script src="js/app.js?v=11"></script>
 </body>
 </html>

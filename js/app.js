@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '10 (2026-12-09)';
+const APP_VER = '11 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -585,25 +585,181 @@ async function libAdd(item) {
   toast(`"${item.name}" 층을 쌓았어요`);
 }
 
-// 내 소리 파일 불러오기
+// 내 소리 파일 불러오기 (화면 녹화 영상도 돼요) → 맞추기 창
+let IMP = null;
+// 소리가 몇 초마다 되풀이되는지 찾아요 (소리 크기 흐름의 자기상관)
+function detectPeriod(x, sr) {
+  const hop = Math.round(sr * 0.01), n = Math.floor(x.length / hop);
+  if (n < 300) return null;
+  const e = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < hop; j += 2) { const v = x[i * hop + j]; s += v * v; } e[i] = Math.sqrt(s / (hop / 2)); }
+  let mean = 0; for (let i = 0; i < n; i++) mean += e[i]; mean /= n;
+  for (let i = 0; i < n; i++) e[i] -= mean;
+  const lo = 120, hi = Math.min(2000, Math.floor(n / 2));
+  if (hi <= lo) return null;
+  const c = new Float32Array(hi + 2);
+  let best = 0;
+  for (let L = lo; L <= hi + 1; L++) {
+    let s = 0, a = 0, b = 0;
+    for (let i = 0; i + L < n; i++) { s += e[i] * e[i + L]; a += e[i] * e[i]; b += e[i + L] * e[i + L]; }
+    c[L] = a && b ? s / Math.sqrt(a * b) : 0;
+    if (L <= hi && c[L] > best) best = c[L];
+  }
+  if (best < 0.3) return null;
+  for (let L = lo + 1; L <= hi; L++) {
+    if (c[L] >= 0.88 * best && c[L] >= c[L - 1] && c[L] >= c[L + 1]) {
+      const den = c[L - 1] - 2 * c[L] + c[L + 1];
+      const off = den ? (c[L - 1] - c[L + 1]) / (2 * den) : 0;
+      return { sec: (L + off) * 0.01, conf: c[L] };
+    }
+  }
+  return null;
+}
+// 소리 모양(파형)까지 비교해서 정확한 길이를 찾고, 두 배·네 배 길이가 더 잘 맞는지도 봐요
+// (드럼은 1마디마다 같아도 화음·멜로디는 2마디마다 되풀이될 수 있어서)
+function refinePeriod(x, sr, approx) {
+  const k = Math.max(1, Math.round(sr / 11025)), fs = sr / k, n = Math.floor(x.length / k);
+  const y = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < k; j++) s += x[i * k + j]; y[i] = s / k; }
+  const score = sec => {
+    const c0 = Math.round(sec * fs), span = Math.round(0.012 * fs);
+    const win = Math.min(n - c0 - span - 1, Math.round(6 * fs));
+    if (win < fs * 0.8) return null;
+    let best = { c: -1, lag: c0 };
+    for (let L = c0 - span; L <= c0 + span; L++) {
+      let s = 0, a = 0, b = 0;
+      for (let i = 0; i < win; i += 2) { const p = y[i], q = y[i + L]; s += p * q; a += p * p; b += q * q; }
+      const c = a && b ? s / Math.sqrt(a * b) : 0;
+      if (c > best.c) best = { c, lag: L };
+    }
+    return { c: best.c, sec: best.lag / fs };
+  };
+  let cur = score(approx);
+  if (!cur) return approx;
+  for (const mul of [2, 4]) {
+    const nx = score(approx * mul);
+    if (nx && nx.c > cur.c + 0.05) cur = nx;
+  }
+  return cur.sec;
+}
+// 그 길이에 맞는 빠르기·마디 수 찾기
+function matchTempo(sec) {
+  let best = null;
+  for (const bars of [1, 2, 4, 8]) for (let bpm = 50; bpm <= 200; bpm++) {
+    const err = Math.abs(bars * 240 / bpm - sec) / sec + (bpm < 70 || bpm > 150 ? 0.004 : 0);
+    if (!best || err < best.err) best = { bpm, bars, err };
+  }
+  return best;
+}
+function impPlan() {
+  if (S.locked) return S.locked;
+  const sr = ctx.sampleRate, sec = IMP.bars * 240 / IMP.bpm, Ls = Math.round(sec * sr), Ld = Ls / sr;
+  return { bars: IMP.bars, bpm: IMP.bpm, sec, sr, Ls, Ld, beat: Ld / (IMP.bars * 4), mode: 'beat' };
+}
+function impSlice() {
+  const P = impPlan(), d = new Float32Array(P.Ls), s0 = Math.round(IMP.start * P.sr);
+  for (let i = 0; i < P.Ls; i++) { const j = s0 + i; d[i] = j < IMP.full.length ? IMP.full[j] : 0; }
+  return d;
+}
 async function importFile(file) {
   await ensureAudio();
   if (S.rec) { toast('녹음이 끝난 뒤에 불러올 수 있어요'); return; }
+  if (file.size > 400 * 1048576) { toast('파일이 너무 커요. 1~2분 정도로 짧게 녹화한 걸 골라 주세요.'); return; }
+  toast('파일을 여는 중…');
   let ab;
   try { ab = await ctx.decodeAudioData(await file.arrayBuffer()); }
-  catch (e) { toast('이 파일은 열 수 없어요. mp3, wav, m4a 같은 소리 파일을 골라 주세요.'); return; }
-  lock();
-  const P = S.locked, d = new Float32Array(P.Ls), chs = ab.numberOfChannels;
-  for (let c = 0; c < chs; c++) {
-    const src = ab.getChannelData(c), n = Math.min(src.length, P.Ls);
-    for (let i = 0; i < n; i++) d[i] += src[i] / chs;
+  catch (e) { toast('이 파일에서 소리를 꺼내지 못했어요. mp3, wav, m4a 또는 화면 녹화 영상(mp4)을 골라 주세요.'); return; }
+  const chs = ab.numberOfChannels, full = new Float32Array(ab.length);
+  for (let c = 0; c < chs; c++) { const src = ab.getChannelData(c); for (let i = 0; i < src.length; i++) full[i] += src[i] / chs; }
+  let pk = 0; for (let i = 0; i < full.length; i++) pk = Math.max(pk, Math.abs(full[i]));
+  if (pk < 0.002) { toast('이 파일에는 소리가 거의 없어요. 화면 녹화할 때 "미디어 소리"를 켰는지 확인해 주세요.'); return; }
+  // 처음 소리가 나는 곳
+  let first = 0; for (let i = 0; i < full.length; i++) if (Math.abs(full[i]) > pk * 0.15) { first = i; break; }
+  IMP = { full, sr: ab.sampleRate, dur: ab.duration, name: file.name.replace(/\.[^.]+$/, '').slice(0, 24) || '내 소리', start: Math.max(0, first / ab.sampleRate - 0.01), bpm: S.bpm, bars: S.bars, found: null };
+  if (!S.locked) {
+    const per = detectPeriod(full.subarray(first, Math.min(full.length, first + ab.sampleRate * 60)), ab.sampleRate);
+    if (per) {
+      const seg = full.subarray(first, Math.min(full.length, first + ab.sampleRate * 60));
+      const sec = refinePeriod(seg, ab.sampleRate, per.sec);
+      const m = matchTempo(sec); IMP.bpm = m.bpm; IMP.bars = m.bars; IMP.found = sec;
+    }
   }
+  $('#impModal').hidden = false;
+  renderImp();
+}
+function renderImp() {
+  const P = impPlan();
+  const maxStart = Math.max(0, IMP.dur - P.Ld);
+  IMP.start = Math.max(0, Math.min(maxStart, IMP.start));
+  $('#impStart').max = maxStart.toFixed(3); $('#impStart').value = IMP.start;
+  $('#impStartOut').textContent = `${IMP.start.toFixed(2)}초부터`;
+  $('#impTempo').hidden = !!S.locked;
+  if (!S.locked) {
+    $('#impTempoText').innerHTML = (IMP.found ? `이 소리는 약 <b>${IMP.found.toFixed(2)}초</b>마다 되풀이돼요. ` : '되풀이 길이를 찾지 못했어요. ') +
+      `한 층을 <b>${IMP.bars}마디 · ${IMP.bpm} BPM (${P.Ld.toFixed(2)}초)</b>로 맞출게요.`;
+  }
+  $('#impInfo').textContent = `${IMP.name} · 전체 ${IMP.dur.toFixed(1)}초 중 노란 부분(${P.Ld.toFixed(2)}초)이 한 층이 돼요. ` +
+    (IMP.dur < P.Ld ? '파일이 한 층보다 짧아서 뒤는 조용하게 채워요.' : '노란 부분을 끌거나 아래 막대로 시작 위치를 맞춰 보세요.');
+  drawImp();
+  if (preview && preview.tag === 'imp') impPreview(true);
+}
+function drawImp() {
+  const cv = $('#impWave'), dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 500, h = cv.clientHeight || 90;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const css = getComputedStyle(document.documentElement), col = k => css.getPropertyValue(k).trim();
+  const P = impPlan(), d = IMP.full, sr = ctx.sampleRate, per = d.length / w;
+  const x0 = IMP.start / IMP.dur * w, x1 = Math.min(w, (IMP.start + P.Ld) / IMP.dur * w);
+  g.fillStyle = col('--accent'); g.globalAlpha = 0.18; g.fillRect(x0, 0, x1 - x0, h); g.globalAlpha = 1;
+  // 박자 줄 (한 층 안)
+  g.fillStyle = col('--accent'); g.globalAlpha = 0.5;
+  for (let k = 0; k <= P.bars * 4; k++) { const x = (IMP.start + k * P.beat) / IMP.dur * w; if (x <= w) g.fillRect(x, 0, k % 4 ? 1 : 2, h); }
+  g.globalAlpha = 1; g.fillStyle = col('--fg');
+  let pk = 0; for (let i = 0; i < d.length; i += 16) pk = Math.max(pk, Math.abs(d[i]));
+  for (let x = 0; x < w; x++) {
+    let m = 0; const s = Math.floor(x * per), e = Math.floor((x + 1) * per);
+    for (let i = s; i < e; i += 8) m = Math.max(m, Math.abs(d[i]));
+    const bh = Math.max(1, m / (pk || 1) * (h - 8));
+    g.globalAlpha = x >= x0 && x <= x1 ? 0.9 : 0.35;
+    g.fillRect(x, (h - bh) / 2, 1, bh);
+  }
+  g.globalAlpha = 1;
+}
+async function impPreview(force) {
+  if (!force && preview && preview.tag === 'imp') { stopPreview(); $('#impPreview').textContent = '▶ 미리 듣기'; return; }
+  const d = impSlice();
+  playPreview(d, 'imp');
+  $('#impPreview').textContent = '■ 멈추기';
+}
+function impAdd() {
+  stopPreview();
+  if (!S.locked) { S.mode = 'beat'; S.bpm = IMP.bpm; S.bars = IMP.bars; saveSettings(); lock(); }
+  const d = impSlice();
   polish(d);
-  const name = file.name.replace(/\.[^.]+$/, '').slice(0, 24) || '내 소리';
-  addTrack(makeTrack({ name, kind: 'file', data: d }));
-  if (ab.duration > P.Ld + 0.05) toast(`파일이 한 층보다 길어서 앞의 ${P.Ld.toFixed(1)}초만 썼어요`);
-  else if (ab.duration < P.Ld - 0.05) toast('파일이 한 층보다 짧아서 뒤는 조용하게 채웠어요');
-  else toast(`"${name}" 층을 쌓았어요`);
+  addTrack(makeTrack({ name: IMP.name, kind: 'file', data: d }));
+  toast(`"${IMP.name}" 층을 쌓았어요`);
+  closeImp();
+}
+function closeImp() { if (preview && preview.tag === 'imp') stopPreview(); $('#impModal').hidden = true; $('#impPreview').textContent = '▶ 미리 듣기'; IMP = null; }
+$('#impClose').addEventListener('click', closeImp);
+$('#impStart').addEventListener('input', e => { IMP.start = +e.target.value; renderImp(); });
+$('#impBack').addEventListener('click', () => { IMP.start -= 0.02; renderImp(); });
+$('#impFwd').addEventListener('click', () => { IMP.start += 0.02; renderImp(); });
+$('#impBeatBack').addEventListener('click', () => { IMP.start -= impPlan().beat; renderImp(); });
+$('#impBeatFwd').addEventListener('click', () => { IMP.start += impPlan().beat; renderImp(); });
+$('#impHalf').addEventListener('click', () => { if (IMP.bars > 1) IMP.bars /= 2; else IMP.bpm = Math.min(200, IMP.bpm * 2); renderImp(); });
+$('#impDouble').addEventListener('click', () => { if (IMP.bars < 8) IMP.bars *= 2; else IMP.bpm = Math.max(50, Math.round(IMP.bpm / 2)); renderImp(); });
+$('#impBpmDown').addEventListener('click', () => { IMP.bpm = Math.max(50, IMP.bpm - 1); renderImp(); });
+$('#impBpmUp').addEventListener('click', () => { IMP.bpm = Math.min(200, IMP.bpm + 1); renderImp(); });
+$('#impPreview').addEventListener('click', () => impPreview(false));
+$('#impAdd').addEventListener('click', impAdd);
+{
+  const cv = $('#impWave');
+  const setFrom = e => { const r = cv.getBoundingClientRect(); const P = impPlan(); IMP.start = (e.clientX - r.left) / r.width * IMP.dur - P.Ld / 2; renderImp(); };
+  let drag = false;
+  cv.addEventListener('pointerdown', e => { if (!IMP) return; drag = true; try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 괜찮아요 */ } setFrom(e); });
+  cv.addEventListener('pointermove', e => { if (drag && IMP) setFrom(e); });
+  ['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, () => { drag = false; }));
 }
 
 // ================= 허밍 → 악기 =================
@@ -1646,6 +1802,20 @@ async function restoreSession() {
   } catch (e) { /* 불러오지 못하면 새로 시작해요 */ }
   finally { restoring = false; scheduleSave(); }
 }
+
+// ================= 카카오톡 같은 앱 안 브라우저 안내 =================
+const inApp = /KAKAOTALK|Instagram|NAVER\(inapp|FBAN|FBAV|Line\/|everytimeApp|DaumApps/i.test(navigator.userAgent);
+if (inApp && !standalone) {
+  $('#inappBar').hidden = false;
+  $('#inappHow').textContent = isIOS
+    ? '오른쪽 아래 공유(또는 ⋯) 버튼 → "Safari로 열기"를 눌러도 돼요.'
+    : '오른쪽 위 ⋮ 버튼 → "다른 브라우저로 열기"를 눌러도 돼요.';
+}
+$('#inappOpen').addEventListener('click', () => {
+  const go = () => { location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href.split('#')[0]); };
+  if (S.tracks.length) ask('카카오톡 안에서 쌓은 층은 바깥 브라우저로 옮겨지지 않아요. 먼저 화면 녹화로 남겨 두셨나요?', go, '네, 열게요');
+  else go();
+});
 
 // 처음 아무 데나 터치하면 소리 엔진을 미리 깨워 둬서 첫 건반이 늦지 않게 해요
 document.addEventListener('pointerdown', () => { ensureAudio(); }, { once: true, capture: true });
