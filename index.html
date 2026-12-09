@@ -131,6 +131,11 @@
           <option value="always">항상</option>
           <option value="off">끄기 (준비 신호만)</option>
         </select>
+        <label for="countSel" class="lbl-inline">준비 박자</label>
+        <select id="countSel">
+          <option value="4">4박 (1마디)</option>
+          <option value="8">8박 (2마디)</option>
+        </select>
         <div class="mic" title="마이크 소리 크기">
           <span>마이크</span><div class="micbar"><i id="micFill"></i></div>
         </div>
@@ -263,7 +268,7 @@
     <h2 id="guideTitle">이렇게 써요</h2>
     <ol class="guide">
       <li><b>한 층의 길이를 정해요.</b> 빠르기와 마디 수, 또는 초 단위로 정할 수 있어요. 모든 층은 이 길이로 똑같이 녹음돼서 박자가 어긋나지 않아요.</li>
-      <li><b>녹음 버튼을 누르면</b> "4, 3, 2, 1" 준비 신호가 나오고, 딱 한 층 길이만큼만 녹음된 뒤 저절로 멈춰요. 재생 중이면 다음 바퀴가 시작할 때 맞춰서 녹음해요.</li>
+      <li><b>녹음 버튼을 누르면</b> "4, 3, 2, 1" 준비 신호 뒤 <b>"시작!"</b>과 함께 "띵" 소리가 나요. 그때부터 딱 한 층 길이만큼 녹음되고 저절로 멈춰요. 중간에 멈추면 거기까지만 저장돼요. 재생 중이면 다음 바퀴가 시작할 때 맞춰서 녹음해요.</li>
       <li><b>층층이 쌓아요.</b> 내 목소리, 소리 모음집의 비트와 화음, 흥얼거린 멜로디를 악기 소리로 바꾼 층까지 겹칠 수 있어요.</li>
       <li><b>중간중간 확인해요.</b> "쌓인 소리 중간 확인"에서 1층만, 1~2층만… 골라 듣거나 1층부터 차례로 들을 수 있어요.</li>
     </ol>

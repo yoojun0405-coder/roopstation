@@ -1,5 +1,5 @@
 // 오프라인에서도 열리도록 앱 파일을 저장해 둬요. 파일을 고치면 VERSION 숫자를 올려 주세요.
-const VERSION = 'loopst-v3';
+const VERSION = 'loopst-v4';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/pitch.js', 'js/sounds.js', 'js/app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {

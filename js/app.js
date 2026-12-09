@@ -19,12 +19,12 @@ const saved = store.get('loopst-settings', {});
 const S = {
   mode: saved.mode || 'beat', bpm: saved.bpm || 90, bars: saved.bars || 2, sec: saved.sec || 8,
   key: saved.key ?? 0, minor: !!saved.minor, metro: saved.metro || 'rec',
-  latMs: saved.latMs ?? null, autoGain: saved.autoGain ?? true, lastInst: saved.lastInst || 'piano', ghost: saved.ghost || 'all',
+  latMs: saved.latMs ?? null, autoGain: saved.autoGain ?? true, lastInst: saved.lastInst || 'piano', ghost: saved.ghost || 'all', countIn: saved.countIn || 4,
   tracks: [], layerView: null, tour: false, locked: null,
   rec: null, undo: [], nextId: 1, review: null, cat: 'drum',
 };
 function saveSettings() {
-  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost });
+  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost, countIn: S.countIn });
 }
 
 // ================= 오디오 기본 =================
@@ -285,6 +285,7 @@ function stopTransport() {
 }
 async function togglePlay() {
   await ensureAudio();
+  if (S.rec && ctx.currentTime >= S.rec.recStart) { finishEarly(true); return; }
   if (T.playing) { stopTransport(); return; }
   if (!S.tracks.length) { toast('먼저 녹음하거나 소리 모음집에서 층을 하나 쌓아 주세요.'); return; }
   startTransport(ctx.currentTime + 0.06);
@@ -302,6 +303,16 @@ function metroOn(t) {
   if (S.metro === 'rec' && S.rec && t < S.rec.end - 1e-4) return true;
   return false;
 }
+function goSound(t) {
+  [[1568, 0], [2093, 0.07]].forEach(([f, d]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + d);
+    g.gain.exponentialRampToValueAtTime(0.7, t + d + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, t + d + 0.22);
+    o.connect(g).connect(metroOut); o.start(t + d); o.stop(t + d + 0.25);
+  });
+}
 function click(t, accent, countIn) {
   const o = ctx.createOscillator(), g = ctx.createGain();
   o.type = 'sine'; o.frequency.value = countIn ? (accent ? 1760 : 1320) : (accent ? 1500 : 1000);
@@ -317,6 +328,7 @@ function scheduleMetro(now) {
   while (M.next < now + 0.12 && guard++ < 64) {
     const t = M.next; M.next += b;
     if (t < now - 0.01) continue;
+    if (S.rec && Math.abs(t - S.rec.recStart) < 1e-4) { goSound(t); continue; }   // 녹음 시작 신호
     if (metroOn(t)) {
       const bi = mod(Math.round((t - T.loopStart) / b), 4);
       click(t, bi === 0, S.rec && t < S.rec.recStart - 1e-4);
@@ -333,19 +345,31 @@ async function beginRecord(kind, replaceIdx = null) {
   if (S.tour) endTour(false);
   stopPreview();
   lock();
-  const P = S.locked, now = ctx.currentTime, bar = P.beat * 4;
+  const P = S.locked, now = ctx.currentTime, lead = P.beat * S.countIn;
   let recStart;
   if (!T.playing) {
-    recStart = now + 0.15 + bar;
+    recStart = now + 0.15 + lead;
     startTransport(recStart);
   } else {
-    const k = Math.ceil((now + bar * 0.75 - T.loopStart) / P.Ld);
+    const k = Math.ceil((now + lead - P.beat * 0.5 - T.loopStart) / P.Ld);
     recStart = T.loopStart + k * P.Ld;
   }
   S.rec = { kind, recStart, end: recStart + P.Ld, chunks: [], replaceIdx };
   tap.set(true);
   resetMetro();
   renderDeck();
+}
+function finishEarly(stopAfter) {
+  const r = S.rec;
+  if (!r || r.early) return;
+  r.end = Math.max(r.recStart, ctx.currentTime);
+  r.early = true; r.stopAfter = stopAfter;
+  renderDeck();
+}
+function onRecButton(kind) {
+  if (!S.rec) { beginRecord(kind); return; }
+  if (ctx.currentTime < S.rec.recStart) cancelRecord();
+  else finishEarly(false);
 }
 function cancelRecord(silent) {
   if (!S.rec) return;
@@ -377,13 +401,27 @@ function finishRecord() {
   const P = S.locked;
   const data = assemble(r.chunks, Math.round((r.recStart + latSec()) * P.sr), P.Ls);
   r.chunks = null;
+  if (r.early) {
+    const cut = Math.round((r.end - r.recStart) * P.sr);
+    if (cut < P.sr * 0.3) {
+      toast('너무 짧게 녹음돼서 저장하지 않았어요');
+      if (!S.tracks.length) { T.playing = false; S.locked = null; renderSetup(); }
+      if (r.stopAfter) stopTransport();
+      renderDeck(); return;
+    }
+    const f = Math.min(512, cut);
+    for (let i = 0; i < f; i++) data[cut - f + i] *= 1 - i / f;
+    data.fill(0, cut);
+  }
   const pk = polish(data);
   if (pk < 0.003) {
     toast('소리가 거의 들어오지 않았어요. 마이크 막대가 움직이는지 확인하고 다시 해 보세요.');
     if (!S.tracks.length) { T.playing = false; S.locked = null; renderSetup(); }
     renderDeck(); return;
   }
+  if (r.early) toast(`${((r.end - r.recStart)).toFixed(1)}초까지 저장했어요. 남은 부분은 조용하게 채웠어요`);
   if (r.kind === 'hum') {
+    if (r.stopAfter) stopTransport();
     renderDeck();
     openHum({ data, fromRec: true });
     return;
@@ -391,6 +429,7 @@ function finishRecord() {
   const n = S.tracks.filter(t => t.kind === 'mic').length + 1;
   const tr = makeTrack({ name: `목소리 ${n}`, kind: 'mic', data });
   addTrack(tr, r.replaceIdx ?? S.tracks.length);
+  if (r.stopAfter) stopTransport();
   openReview(tr);
   renderDeck();
 }
@@ -739,10 +778,13 @@ function renderDeck() {
   $('#playBtn').textContent = T.playing ? '■ 멈추기' : '▶ 재생';
   $('#playBtn').classList.toggle('on', T.playing);
   const recOn = r && r.kind === 'mic', humOn = r && r.kind === 'hum';
+  const going = r && ctx && ctx.currentTime >= r.recStart;
+  const busy = r && r.early;
   $('#recBtn').classList.toggle('on', !!recOn);
-  $('#recBtn').innerHTML = recOn ? '<span class="dot"></span>녹음 취소' : '<span class="dot"></span>녹음해서 쌓기';
+  $('#recBtn').innerHTML = !recOn ? '<span class="dot"></span>녹음해서 쌓기' : busy ? '저장하는 중…' : going ? '■ 여기까지 저장' : '<span class="dot"></span>녹음 취소';
   $('#humBtn').classList.toggle('on', !!humOn);
-  $('#humBtn').textContent = humOn ? '■ 흥얼거림 녹음 취소' : '🎵 흥얼거려서 악기로';
+  $('#humBtn').textContent = !humOn ? '🎵 흥얼거려서 악기로' : busy ? '저장하는 중…' : going ? '■ 여기까지 저장' : '■ 흥얼거림 녹음 취소';
+  if (r) recPhase = going ? 'go' : 'wait';
   $('#recBtn').disabled = !!humOn; $('#humBtn').disabled = !!recOn;
   renderHint();
 }
@@ -943,6 +985,7 @@ function endTourAt(t) {
 }
 setInterval(tick, 20);
 
+let recPhase = '';
 function frame() {
   requestAnimationFrame(frame);
   $('#micFill').style.width = `${Math.min(100, micLevel * 140)}%`;
@@ -979,6 +1022,7 @@ function frame() {
       const beats = Math.ceil(left / P.beat - 1e-6);
       pill.className = 'pill wait'; pill.textContent = '준비';
       bar.classList.remove('rec');
+      big.classList.remove('go');
       if (beats <= 4) { big.hidden = false; big.textContent = beats; }
       else big.hidden = true;
       msg.textContent = beats <= 4
@@ -987,7 +1031,10 @@ function frame() {
     } else {
       const done = Math.min(1, -left / P.Ld);
       pill.className = 'pill rec'; pill.textContent = '● 녹음 중';
-      bar.classList.add('rec'); big.hidden = true;
+      bar.classList.add('rec');
+      if (-left < 0.8 && !r.early) { if (big.hidden || big.textContent !== '시작!') { big.textContent = '시작!'; big.classList.add('go'); big.hidden = false; } }
+      else { big.hidden = true; big.classList.remove('go'); }
+      if (recPhase !== 'go') renderDeck();
       msg.textContent = `${r.kind === 'hum' ? '흥얼거리는 중' : '녹음 중'} · ${Math.max(0, P.Ld - done * P.Ld).toFixed(1)}초 남음 (끝나면 저절로 멈춰요)`;
     }
   } else {
@@ -1047,8 +1094,10 @@ $('#scaleSeg').addEventListener('click', e => { const b = e.target.closest('butt
 $('#resetLen').addEventListener('click', clearAll);
 
 $('#playBtn').addEventListener('click', togglePlay);
-$('#recBtn').addEventListener('click', () => beginRecord('mic'));
-$('#humBtn').addEventListener('click', () => beginRecord('hum'));
+$('#recBtn').addEventListener('click', () => onRecButton('mic'));
+$('#humBtn').addEventListener('click', () => onRecButton('hum'));
+$('#countSel').value = String(S.countIn);
+$('#countSel').addEventListener('change', e => { S.countIn = +e.target.value; saveSettings(); });
 $('#metroSel').value = S.metro;
 $('#metroSel').addEventListener('change', e => { S.metro = e.target.value; saveSettings(); });
 
