@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>허밍 루프스테이션</title>
+<meta name="theme-color" content="#151722">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="루프스테이션">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><h1>허밍 루프스테이션</h1></div>
+  <div class="row">
+    <button id="installBtn" class="ghost" type="button" hidden>📲 앱으로 설치</button>
+    <button id="helpBtn" class="ghost" type="button">사용법</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="col-left">
+    <!-- 1. 길이 정하기 -->
+    <section class="card" id="setupCard">
+      <div class="card-h">
+        <h2>한 층의 길이</h2>
+        <span id="lockBadge" class="badge" hidden>🔒 고정됨</span>
+      </div>
+      <div class="seg" role="tablist" id="modeSeg">
+        <button type="button" data-mode="beat" role="tab">박자로 정하기</button>
+        <button type="button" data-mode="time" role="tab">시간으로 정하기</button>
+      </div>
+
+      <div id="beatPanel" class="panel">
+        <div class="row between">
+          <label for="bpm" class="lbl">빠르기 <small>BPM (1분에 몇 박)</small></label>
+          <div class="stepper">
+            <button type="button" id="bpmDown" aria-label="느리게">−</button>
+            <output id="bpmOut" class="num">90</output>
+            <button type="button" id="bpmUp" aria-label="빠르게">+</button>
+          </div>
+        </div>
+        <input type="range" id="bpm" min="50" max="200" step="1" value="90">
+        <div class="row between">
+          <span class="hint-s" id="bpmWord">보통 빠르기</span>
+          <button type="button" id="tapBtn" class="chip">👆 탭해서 빠르기 찾기</button>
+        </div>
+        <div class="lbl">마디 수 <small>(1마디 = 4박)</small></div>
+        <div class="chips" id="barChips">
+          <button type="button" class="chip" data-bars="1">1마디</button>
+          <button type="button" class="chip" data-bars="2">2마디</button>
+          <button type="button" class="chip" data-bars="4">4마디</button>
+          <button type="button" class="chip" data-bars="8">8마디</button>
+        </div>
+      </div>
+
+      <div id="timePanel" class="panel" hidden>
+        <div class="row between">
+          <label for="secRange" class="lbl">한 층 길이</label>
+          <output id="secOut" class="num">8.0초</output>
+        </div>
+        <input type="range" id="secRange" min="2" max="30" step="0.5" value="8">
+        <div class="chips" id="secChips">
+          <button type="button" class="chip" data-sec="4">4초</button>
+          <button type="button" class="chip" data-sec="6">6초</button>
+          <button type="button" class="chip" data-sec="8">8초</button>
+          <button type="button" class="chip" data-sec="10">10초</button>
+          <button type="button" class="chip" data-sec="15">15초</button>
+          <button type="button" class="chip" data-sec="20">20초</button>
+        </div>
+      </div>
+
+      <p class="summary" id="summary"></p>
+      <p class="locknote" id="lockNote" hidden>모든 층이 같은 길이여야 박자가 딱 맞게 쌓여요. 그래서 첫 층을 만들면 길이가 고정돼요.
+        <button type="button" class="link" id="resetLen">다른 길이로 새로 시작</button></p>
+
+      <div class="keyrow">
+        <label for="keySel" class="lbl">조성 <small>(소리 모음집·허밍 보정에 쓰여요)</small></label>
+        <div class="row">
+          <select id="keySel"></select>
+          <div class="seg small" id="scaleSeg">
+            <button type="button" data-minor="0">장조 · 밝게</button>
+            <button type="button" data-minor="1">단조 · 차분하게</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 재생 / 녹음 -->
+    <section class="card deck" id="deck">
+      <div class="deck-top">
+        <span id="statusPill" class="pill">대기 중</span>
+        <span id="posText" class="num pos">—</span>
+      </div>
+      <div class="meterbox">
+        <div id="loopBar" class="loopbar" aria-hidden="true">
+          <div id="loopTicks" class="ticks"></div>
+          <canvas id="ghostMap" class="ghostmap"></canvas>
+          <div id="loopFill" class="fill"></div>
+          <div id="loopHead" class="head"></div>
+        </div>
+        <div id="countBig" class="countbig" hidden></div>
+      </div>
+      <div class="ghostrow" id="ghostRow" hidden>
+        <span class="lbl-inline">쌓인 층의 소리 위치</span>
+        <div class="seg small" id="ghostSeg">
+          <button type="button" data-ghost="all">모두</button>
+          <button type="button" data-ghost="last">직전 층만</button>
+          <button type="button" data-ghost="off">끄기</button>
+        </div>
+      </div>
+      <p id="ghostNote" class="hint-s" hidden></p>
+      <p id="deckMsg" class="deckmsg"></p>
+
+      <div class="deck-btns">
+        <button type="button" id="playBtn" class="btn play">▶ 재생</button>
+        <button type="button" id="recBtn" class="btn rec"><span class="dot"></span>녹음해서 쌓기</button>
+        <button type="button" id="humBtn" class="btn hum">🎵 흥얼거려서 악기로</button>
+      </div>
+      <div class="deck-sub">
+        <label for="metroSel" class="lbl-inline">메트로놈</label>
+        <select id="metroSel">
+          <option value="rec">녹음할 때만</option>
+          <option value="always">항상</option>
+          <option value="off">끄기 (준비 신호만)</option>
+        </select>
+        <div class="mic" title="마이크 소리 크기">
+          <span>마이크</span><div class="micbar"><i id="micFill"></i></div>
+        </div>
+      </div>
+
+      <div id="review" class="review" hidden>
+        <p><b id="reviewName"></b> 층이 쌓였어요. 마음에 드세요?</p>
+        <div class="row wrap-row">
+          <button type="button" class="chip" id="reviewSolo">🎧 방금 녹음만 듣기</button>
+          <button type="button" class="chip" id="reviewRetry">🔁 다시 녹음</button>
+          <button type="button" class="chip ok" id="reviewOk">👍 좋아요</button>
+        </div>
+      </div>
+    </section>
+
+    <p id="nextHint" class="nexthint"></p>
+  </div>
+
+  <div class="col-right">
+    <!-- 3. 쌓인 층 -->
+    <section class="card" id="layersCard">
+      <div class="card-h">
+        <h2>쌓인 층 <span id="layerCount" class="num muted">0</span></h2>
+        <div class="row">
+          <button type="button" class="ghost sm" id="undoBtn" disabled>↩ 되돌리기</button>
+          <button type="button" class="ghost sm danger" id="clearBtn" disabled>모두 지우기</button>
+        </div>
+      </div>
+      <div id="layerView" class="layerview" hidden>
+        <div class="lv-h">
+          <span class="lbl">쌓인 소리 중간 확인</span>
+          <button type="button" class="chip" id="tourBtn">▶ 1층부터 차례로 듣기</button>
+        </div>
+        <div class="chips" id="lvChips"></div>
+        <p id="lvNote" class="hint-s"></p>
+      </div>
+      <div id="tracks" class="tracks"></div>
+      <div id="emptyTracks" class="empty">
+        <div class="stack-art" aria-hidden="true"><i></i><i></i><i></i></div>
+        <p>아직 쌓인 층이 없어요.<br>녹음하거나 아래 소리 모음집에서 하나 골라 첫 층을 깔아 보세요.</p>
+      </div>
+    </section>
+
+    <!-- 4. 소리 모음집 -->
+    <section class="card" id="libCard">
+      <div class="card-h">
+        <h2>소리 모음집</h2>
+        <label class="chip filebtn" for="fileIn">📁 내 소리 파일</label>
+        <input type="file" id="fileIn" accept="audio/*" hidden>
+      </div>
+      <p class="hint-s">모든 소리는 지금 정한 길이와 빠르기, 조성에 맞춰 만들어져요. 재생 중에 미리 들으면 지금 음악에 맞춰 같이 들려요.</p>
+      <div class="seg small" id="catSeg"></div>
+      <div id="libList" class="liblist"></div>
+    </section>
+
+    <!-- 5. 저장 & 설정 -->
+    <section class="card">
+      <div class="card-h"><h2>저장하기</h2></div>
+      <div class="row wrap-row">
+        <label for="repSel" class="lbl-inline">몇 바퀴 반복</label>
+        <select id="repSel">
+          <option value="1">1바퀴</option>
+          <option value="2">2바퀴</option>
+          <option value="4" selected>4바퀴</option>
+          <option value="8">8바퀴</option>
+        </select>
+        <button type="button" class="btn small" id="exportBtn" disabled>💾 WAV 파일로 저장</button>
+        <button type="button" class="btn small" id="shareBtn" hidden disabled>📤 공유하기</button>
+      </div>
+      <details class="adv">
+        <summary>고급 설정</summary>
+        <div class="adv-in">
+          <label for="latRange" class="lbl">녹음 박자 보정 <output id="latOut" class="num">자동</output></label>
+          <input type="range" id="latRange" min="0" max="400" step="5" value="0">
+          <p class="hint-s">녹음한 소리가 박자보다 늦게 들리면 값을 올리고, 빠르게 들리면 내려 보세요. 블루투스 이어폰은 보통 150~300ms가 필요해요.
+            <button type="button" class="link" id="latAuto">자동으로 돌리기</button></p>
+          <label class="check"><input type="checkbox" id="autoGain" checked> 작게 녹음된 소리는 자동으로 키우기</label>
+        </div>
+      </details>
+    </section>
+  </div>
+</main>
+
+<!-- 허밍 → 악기 -->
+<div class="modal" id="humModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="humTitle">
+    <div class="sheet-h">
+      <h2 id="humTitle">흥얼거림을 악기로 바꾸기</h2>
+      <button type="button" class="ghost sm" id="humClose" aria-label="닫기">✕</button>
+    </div>
+    <p class="hint-s" id="humInfo"></p>
+    <div class="rollbox"><canvas id="roll" height="170"></canvas></div>
+    <div class="legend"><span><i class="lg-curve"></i>내가 부른 음높이</span><span><i class="lg-note"></i>찾아낸 음표</span></div>
+    <div class="lbl">악기 고르기</div>
+    <div class="chips" id="instChips"></div>
+    <div class="hum-opts">
+      <label class="check"><input type="checkbox" id="optSnap" checked> 음계에 맞게 보정 <small>(살짝 틀린 음을 조성에 맞춰요)</small></label>
+      <label class="check"><input type="checkbox" id="optQuant" checked> 박자에 맞추기 <small>(16분음표 칸에 맞춰요)</small></label>
+      <label class="check" id="keepVoiceRow"><input type="checkbox" id="optKeep"> 내 목소리 층도 같이 남기기</label>
+      <div class="row between">
+        <span class="lbl-inline">높이</span>
+        <div class="stepper">
+          <button type="button" id="octDown" aria-label="한 옥타브 낮게">−</button>
+          <output id="octOut" class="num">0</output>
+          <button type="button" id="octUp" aria-label="한 옥타브 높게">+</button>
+        </div>
+      </div>
+    </div>
+    <div class="sheet-btns">
+      <button type="button" class="btn small" id="humPreview">▶ 미리 듣기</button>
+      <button type="button" class="btn small primary" id="humAdd">이 악기로 쌓기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 확인 창 -->
+<div class="modal" id="askModal" hidden>
+  <div class="sheet narrow" role="dialog" aria-modal="true">
+    <p id="askText"></p>
+    <div class="sheet-btns">
+      <button type="button" class="btn small" id="askNo">취소</button>
+      <button type="button" class="btn small primary" id="askYes">확인</button>
+    </div>
+  </div>
+</div>
+
+<!-- 처음 사용 안내 -->
+<div class="modal" id="guideModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+    <h2 id="guideTitle">이렇게 써요</h2>
+    <ol class="guide">
+      <li><b>한 층의 길이를 정해요.</b> 빠르기와 마디 수, 또는 초 단위로 정할 수 있어요. 모든 층은 이 길이로 똑같이 녹음돼서 박자가 어긋나지 않아요.</li>
+      <li><b>녹음 버튼을 누르면</b> "4, 3, 2, 1" 준비 신호가 나오고, 딱 한 층 길이만큼만 녹음된 뒤 저절로 멈춰요. 재생 중이면 다음 바퀴가 시작할 때 맞춰서 녹음해요.</li>
+      <li><b>층층이 쌓아요.</b> 내 목소리, 소리 모음집의 비트와 화음, 흥얼거린 멜로디를 악기 소리로 바꾼 층까지 겹칠 수 있어요.</li>
+      <li><b>중간중간 확인해요.</b> "쌓인 소리 중간 확인"에서 1층만, 1~2층만… 골라 듣거나 1층부터 차례로 들을 수 있어요.</li>
+    </ol>
+    <p class="tip" id="iosTip" hidden>📱 아이폰은 옆면의 <b>무음 스위치를 꺼야</b> 소리가 나요. Safari 아래쪽 공유 버튼(□↑) → <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요.</p>
+    <p class="tip">🎧 이어폰을 끼고 녹음하면 스피커 소리가 다시 녹음되지 않아서 훨씬 깨끗해요. 유선 이어폰이 박자가 제일 정확해요.</p>
+    <div class="sheet-btns"><button type="button" class="btn small primary" id="guideOk">시작하기</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="js/pitch.js"></script>
+<script src="js/sounds.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
