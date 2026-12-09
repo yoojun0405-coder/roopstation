@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '14 (2026-12-09)';
+const APP_VER = '15 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -23,12 +23,13 @@ const S = {
   latMs: saved.latMs ?? null, autoGain: saved.autoGain ?? true, lastInst: saved.lastInst || 'piano', ghost: saved.ghost || 'all', countIn: saved.countIn || 4,
   level: saved.level || 'easy', contRec: !!saved.contRec, kbInst: saved.kbInst || 'piano', kbQuant: saved.kbQuant ?? true,
   masterVol: saved.masterVol ?? 1, kbVol: saved.kbVol ?? 1, compact: !!saved.compact,
+  micId: saved.micId || 'auto', clean: saved.clean ?? true,
   didTour: false, didExport: false,
   tracks: [], layerView: null, tour: false, locked: null,
   rec: null, undo: [], nextId: 1, review: null, cat: 'drum',
 };
 function saveSettings() {
-  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost, countIn: S.countIn, level: S.level, contRec: S.contRec, kbInst: S.kbInst, kbQuant: S.kbQuant, masterVol: S.masterVol, kbVol: S.kbVol, compact: S.compact });
+  store.set('loopst-settings', { mode: S.mode, bpm: S.bpm, bars: S.bars, sec: S.sec, key: S.key, minor: S.minor, metro: S.metro, latMs: S.latMs, autoGain: S.autoGain, lastInst: S.lastInst, ghost: S.ghost, countIn: S.countIn, level: S.level, contRec: S.contRec, kbInst: S.kbInst, kbQuant: S.kbQuant, masterVol: S.masterVol, kbVol: S.kbVol, compact: S.compact, micId: S.micId, clean: S.clean });
 }
 
 // ================= 오디오 기본 =================
@@ -82,6 +83,48 @@ class RecTap extends AudioWorkletProcessor {
 }
 registerProcessor('rec-tap', RecTap);`;
 
+// 블루투스 이어폰의 마이크를 쓰면 폰이 '통화 모드'로 바뀌어 듣는 소리·녹음 소리가 모두 나빠져요.
+// 그래서 블루투스 기기가 보이면 녹음은 폰 내장 마이크로 해요.
+const BT_RE = /bluetooth|airpods|buds|hands-?free|headset(?! earpiece)|\bbt\b|beats|무선|블루투스|wf-|wh-/i;
+let mic = null, workletOk = false, micList = [];
+function pickMic() {
+  if (S.micId !== 'auto') return micList.some(d => d.deviceId === S.micId) ? S.micId : null;
+  if (!micList.some(d => BT_RE.test(d.label))) return null;
+  const inner = micList.find(d => !BT_RE.test(d.label) && d.deviceId !== 'default' && d.deviceId !== 'communications' && d.label);
+  return inner ? inner.deviceId : null;
+}
+async function refreshMics() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  try { micList = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch (e) { micList = []; }
+  renderMicRow();
+}
+function micName(d) { return d.label || '마이크'; }
+function renderMicRow() {
+  const sel = $('#micSel'); if (!sel) return;
+  const named = micList.filter(d => d.label && d.deviceId !== 'communications');
+  sel.innerHTML = `<option value="auto">자동 (블루투스면 폰 마이크)</option>` +
+    named.map(d => `<option value="${d.deviceId.replace(/"/g, '')}">${micName(d).replace(/[<&>"]/g, '')}</option>`).join('');
+  sel.value = named.some(d => d.deviceId === S.micId) ? S.micId : 'auto';
+  const bt = micList.some(d => BT_RE.test(d.label));
+  const cur = mic && mic.label;
+  let note = '';
+  if (cur) note = `지금 녹음 마이크: ${cur}`;
+  if (bt && cur && !BT_RE.test(cur)) note += ' · 블루투스 이어폰은 듣기만 하고, 녹음은 폰 마이크로 해요';
+  else if (bt && cur && BT_RE.test(cur)) note += ' · 이어폰 마이크는 통화 음질이라 소리가 먹먹할 수 있어요';
+  if (!cur && !named.length) note = '녹음을 한 번 하면 마이크 목록이 나와요';
+  $('#micNote').textContent = note;
+}
+function closeMic() {
+  if (!mic) return;
+  try { mic.src.disconnect(); mic.node.disconnect(); } catch (e) { /* 이미 끊김 */ }
+  mic.stream.getTracks().forEach(t => t.stop());
+  mic = null; tap = null;
+}
+async function openStream(id) {
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  if (id) audio.deviceId = { exact: id };
+  return navigator.mediaDevices.getUserMedia({ audio });
+}
 async function ensureMic() {
   if (tap) return true;
   if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -90,7 +133,14 @@ async function ensureMic() {
   }
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    let id = pickMic();
+    try { stream = await openStream(id); } catch (e) { if (!id || e.name === 'NotAllowedError') throw e; stream = await openStream(null); }
+    // 처음 허락받기 전에는 기기 이름을 몰라요 → 허락받은 뒤 다시 보고 블루투스면 폰 마이크로 바꿔요
+    await refreshMics();
+    const want = pickMic(), now = stream.getAudioTracks()[0];
+    if (want && now && now.getSettings && now.getSettings().deviceId !== want) {
+      try { const s2 = await openStream(want); stream.getTracks().forEach(t => t.stop()); stream = s2; } catch (e) { /* 그대로 써요 */ }
+    }
   } catch (e) {
     const msg = e && e.name === 'NotAllowedError'
       ? '마이크 사용이 막혀 있어요. 주소창 왼쪽의 자물쇠(🔒)를 눌러 마이크를 "허용"으로 바꾼 뒤 다시 눌러 주세요.'
@@ -101,12 +151,18 @@ async function ensureMic() {
   }
   const src = ctx.createMediaStreamSource(stream);
   const sink = ctx.createGain(); sink.gain.value = 0; sink.connect(ctx.destination);
+  const track = stream.getAudioTracks()[0];
+  mic = { stream, src, node: sink, label: track ? track.label : '' };
   try {
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await ctx.audioWorklet.addModule(url);
+    if (!workletOk) {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      workletOk = true;
+    }
     const node = new AudioWorkletNode(ctx, 'rec-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
     node.port.onmessage = e => onTap(e.data);
     src.connect(node); node.connect(sink);
+    mic.node = node;
     tap = { set: on => node.port.postMessage(on) };
   } catch (err) {
     // 오래된 브라우저용 예비 방법
@@ -119,8 +175,10 @@ async function ensureMic() {
       if (on) onTap({ f: Math.round(ctx.currentTime * ctx.sampleRate) - size, d: new Float32Array(d) });
     };
     src.connect(sp); sp.connect(sink);
+    mic.node = sp;
     tap = { set: v => { on = v; } };
   }
+  renderMicRow();
   return true;
 }
 function onTap(m) {
@@ -416,6 +474,47 @@ function polish(d) {
   for (let i = 0; i < f; i++) { const g = i / f; d[i] *= g; d[d.length - 1 - i] *= g; }
   return pk;
 }
+// ✨ 녹음 소리 다듬기: 낮은 웅웅거림을 걸러 내고(90Hz 아래), 소리 사이의 '쉬~' 잡음을 줄이고,
+// 조금 또렷하게(3kHz 위를 살짝 올림) 만들어요. 층을 많이 쌓아도 잡음이 덜 쌓여요.
+function biquad(d, b0, b1, b2, a1, a2) {
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < d.length; i++) {
+    const x = d[i], y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = x; y2 = y1; y1 = y; d[i] = y;
+  }
+}
+function cleanMic(d, sr) {
+  { // 고역 통과 90Hz
+    const w = 2 * Math.PI * 90 / sr, c = Math.cos(w), al = Math.sin(w) / (2 * Math.SQRT1_2), a0 = 1 + al;
+    biquad(d, (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0);
+  }
+  { // 고역 셸프 +3dB @3kHz
+    const A = Math.pow(10, 3 / 40), w = 2 * Math.PI * 3000 / sr, c = Math.cos(w), sn = Math.sin(w), al = sn / 2 * Math.SQRT2, sq = 2 * Math.sqrt(A) * al;
+    const a0 = (A + 1) - (A - 1) * c + sq;
+    biquad(d, A * ((A + 1) + (A - 1) * c + sq) / a0, -2 * A * ((A - 1) + (A + 1) * c) / a0, A * ((A + 1) + (A - 1) * c - sq) / a0,
+      2 * ((A - 1) - (A + 1) * c) / a0, ((A + 1) - (A - 1) * c - sq) / a0);
+  }
+  // 잡음 문: 10ms 마디마다 크기를 재서 바닥 잡음보다 충분히 클 때만 열어요
+  const hop = Math.round(sr * 0.01), n = Math.floor(d.length / hop);
+  if (n < 10) return d;
+  const e = new Float32Array(n);
+  let pk = 0;
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < hop; j++) { const v = d[i * hop + j]; s += v * v; pk = Math.max(pk, Math.abs(v)); } e[i] = Math.sqrt(s / hop); }
+  const live = [...e].filter(v => v > 1e-6).sort((a, b) => a - b);
+  if (live.length < 10) return d;
+  const floor = live[Math.floor(live.length * 0.15)];
+  const thr = Math.max(floor * 3, pk * 0.015);
+  const open = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (e[i] > thr) for (let k = -2; k <= 6; k++) { const j = i + k; if (j >= 0 && j < n) open[j] = 1; } // 앞 20ms·뒤 60ms 여유
+  const low = 0.12, att = 1 - Math.exp(-1 / (sr * 0.003)), rel = 1 - Math.exp(-1 / (sr * 0.12));
+  let g = open[0] ? 1 : low;
+  for (let i = 0; i < d.length; i++) {
+    const t = open[Math.min(n - 1, Math.floor(i / hop))] ? 1 : low;
+    g += (t - g) * (t > g ? att : rel);
+    d[i] *= g;
+  }
+  return d;
+}
 function finishRecord() {
   const r = S.rec;
   if (r.kind === 'keys') { S.rec = null; finishKeys(r); return; }
@@ -441,6 +540,7 @@ function finishRecord() {
     for (let i = 0; i < f; i++) data[cut - f + i] *= 1 - i / f;
     data.fill(0, cut);
   }
+  if (r.kind === 'mic' && S.clean) cleanMic(data, P.sr);
   const pk = polish(data);
   if (pk < 0.003 && (cont || r.pass > 0)) {            // 연속 쌓기에서 조용한 바퀴는 그냥 건너뛰어요
     if (r.stopAfter) stopTransport();
@@ -1586,7 +1686,7 @@ function frame() {
     return;
   }
   idleKey = '';
-  const P = S.locked, vnow = ctx.currentTime - (ctx.outputLatency || 0);
+  const P = S.locked, vnow = ctx.currentTime - (S.latMs != null ? S.latMs / 1000 : (ctx.outputLatency || 0));
   const r = S.rec;
   const rel = vnow - T.loopStart;
   const pos = mod(rel, P.Ld), frac = pos / P.Ld;
@@ -1783,11 +1883,73 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx && ctx.state !== 'running' && T.playing) ctx.resume().catch(() => {}); });
 
 function renderLat() {
+  if ($('#calCur')) $('#calCur').textContent = S.latMs == null ? `자동 (${autoLatMs()}ms)` : `${S.latMs}ms`;
   $('#latRange').value = S.latMs ?? autoLatMs();
   $('#latOut').textContent = S.latMs == null ? `자동 (${autoLatMs()}ms)` : `${S.latMs}ms`;
 }
 $('#latRange').addEventListener('input', e => { S.latMs = +e.target.value; saveSettings(); renderLat(); });
 $('#latAuto').addEventListener('click', () => { S.latMs = null; saveSettings(); renderLat(); });
+// 🎤 마이크 고르기, ✨ 다듬기
+$('#micSel').addEventListener('change', async e => {
+  S.micId = e.target.value; saveSettings();
+  if (mic && !S.rec) { closeMic(); await ensureAudio(); if (await ensureMic()) toast(`녹음 마이크: ${mic.label || '바꿨어요'}`); }
+  else renderMicRow();
+});
+$('#cleanChk').checked = S.clean;
+$('#cleanChk').addEventListener('change', e => { S.clean = e.target.checked; saveSettings(); toast(S.clean ? '다음 녹음부터 잡음을 줄이고 또렷하게 다듬어요' : '다음 녹음부터 원음 그대로 저장해요'); });
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', refreshMics);
+refreshMics();
+
+// 🎧 박자 맞추기 보정: 이어폰에서 들리는 '틱'에 맞춰 누르면, 소리가 얼마나 늦게 들리는지 재요
+const CAL = { on: false, clicks: [], taps: [], timer: 0 };
+function calRender(text) { $('#calMsg').textContent = text; }
+async function calStart() {
+  if (S.rec) { toast('녹음이 끝난 뒤에 해 주세요'); return; }
+  await ensureAudio(); if (!ctx) return;
+  if (T.playing) stopTransport();
+  const iv = 60 / 90, t0 = ctx.currentTime + 0.6, N = 14;
+  CAL.on = true; CAL.taps = []; CAL.clicks = [];
+  for (let i = 0; i < N; i++) {
+    const t = t0 + i * iv; CAL.clicks.push(t);
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = i % 4 === 0 ? 1500 : 1000;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.6, t + 0.002); g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+    o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.08);
+  }
+  $('#calStart').disabled = true; $('#calTap').disabled = false;
+  calRender('들리는 "틱"에 맞춰 큰 버튼을 계속 눌러 주세요…');
+  clearTimeout(CAL.timer);
+  CAL.timer = setTimeout(calDone, (N * iv + 1.3) * 1000);
+}
+function calTap(ev) {
+  if (!CAL.on) return;
+  ev.preventDefault();
+  const lag = ev.timeStamp ? Math.max(0, Math.min(0.2, (performance.now() - ev.timeStamp) / 1000)) : 0;
+  CAL.taps.push(ctx.currentTime - lag);
+  const b = $('#calTap'); b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 90);
+}
+function calDone() {
+  CAL.on = false; $('#calStart').disabled = false; $('#calTap').disabled = true;
+  const iv = 60 / 90, offs = [];
+  for (const t of CAL.taps) {
+    let best = null;
+    CAL.clicks.forEach((c, i) => { if (i < 2) return; const o = t - c; if (o > -0.15 && o < iv - 0.1 && (best == null || Math.abs(o) < Math.abs(best))) best = o; });
+    if (best != null) offs.push(best);
+  }
+  if (offs.length < 6) { calRender(`${offs.length}번만 맞았어요. "시작"을 다시 눌러 틱 소리에 맞춰 8번 이상 눌러 주세요.`); return; }
+  offs.sort((a, b) => a - b);
+  const med = offs[offs.length >> 1];
+  const spread = offs[Math.floor(offs.length * 0.8)] - offs[Math.floor(offs.length * 0.2)];
+  if (spread > 0.12) { calRender('누른 박자가 들쭉날쭉해요. 한 번 더 해 볼까요? 틱 소리를 몇 번 듣고 리듬을 탄 뒤 누르면 잘 돼요.'); return; }
+  const ms = Math.max(0, Math.min(600, Math.round(med * 1000 / 5) * 5));
+  S.latMs = ms; saveSettings(); renderLat();
+  calRender(`소리가 약 ${ms}ms 늦게 들려요. 앞으로 녹음과 건반 연주를 그만큼 앞당겨서 박자에 맞출게요. ✔ 저장했어요`);
+}
+$('#calBtn').addEventListener('click', () => { $('#calModal').hidden = false; calRender('이어폰을 낀 상태에서 "시작"을 누르고, 들리는 "틱" 소리에 맞춰 큰 버튼을 눌러 주세요.'); $('#calCur').textContent = S.latMs == null ? `자동 (${autoLatMs()}ms)` : `${S.latMs}ms`; });
+$('#calStart').addEventListener('click', calStart);
+$('#calTap').addEventListener('pointerdown', calTap);
+$('#calReset').addEventListener('click', () => { S.latMs = null; saveSettings(); renderLat(); calRender(`자동 값(${autoLatMs()}ms)으로 돌렸어요. 유선 이어폰이나 스피커면 이걸로 충분해요.`); });
+$('#calClose').addEventListener('click', () => { CAL.on = false; clearTimeout(CAL.timer); $('#calModal').hidden = true; });
 $('#autoGain').checked = S.autoGain;
 $('#autoGain').addEventListener('change', e => { S.autoGain = e.target.checked; saveSettings(); });
 
@@ -1903,7 +2065,8 @@ function renderKbInsts() {
   $('#kbInsts').innerHTML = groups.map(g => `<div class="grp"><span>${g}</span>${Synth.HUM_INSTS.filter(i => i.group === g)
     .map(i => `<button type="button" class="chip${i.id === KB.inst ? ' on' : ''}" data-kbinst="${i.id}">${i.name}</button>`).join('')}</div>`).join('');
 }
-const keyPos = r => ctx.currentTime - (ctx.outputLatency || 0) - 0.015 - r.recStart;
+const outLat = () => S.latMs != null ? S.latMs / 1000 : (ctx.outputLatency || 0) + 0.015;
+const keyPos = r => ctx.currentTime - outLat() - r.recStart;
 function kbOn(m) {
   if (!ctx) ensureAudio();
   if (!ctx) return;
@@ -2150,4 +2313,4 @@ if (!store.get('loopst-guided2', false)) $('#guideModal').hidden = false;
 restoreSession();
 
 // 테스트용 내부 접근 (화면에는 영향 없음)
-window.__ls = { S, T, KB, kbOn, kbOff, openEditor, levelTo, get ED() { return ED; }, plan, lock, ensureAudio, makeTrack, addTrack, libAdd, openHum, finishRecord, get ctx() { return ctx; }, get H() { return H; } };
+window.__ls = { S, T, KB, kbOn, kbOff, openEditor, levelTo, get ED() { return ED; }, plan, lock, ensureAudio, makeTrack, addTrack, libAdd, openHum, finishRecord, get ctx() { return ctx; }, get H() { return H; }, ensureMic, cleanMic, get mic() { return mic; }, get micList() { return micList; }, CAL, calStart, calDone };

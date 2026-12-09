@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=14">
+<link rel="stylesheet" href="css/style.css?v=15">
 </head>
 <body>
 <header class="top">
@@ -179,6 +179,14 @@
         </div>
       </div>
 
+      <div class="microw">
+        <label for="micSel" class="lbl-inline">🎤 녹음 마이크</label>
+        <select id="micSel"><option value="auto">자동 (블루투스면 폰 마이크)</option></select>
+        <button type="button" class="chip" id="calBtn">🎧 이어폰 박자 보정</button>
+        <label class="check"><input type="checkbox" id="cleanChk" checked> ✨ 녹음 소리 다듬기</label>
+        <p id="micNote" class="hint-s"></p>
+      </div>
+
       <div id="review" class="review" hidden>
         <p><b id="reviewName"></b> 층이 쌓였어요. 마음에 드세요?</p>
         <div class="row wrap-row">
@@ -282,7 +290,7 @@
         <summary>고급 설정</summary>
         <div class="adv-in">
           <label for="latRange" class="lbl">녹음 박자 보정 <output id="latOut" class="num">자동</output></label>
-          <input type="range" id="latRange" min="0" max="400" step="5" value="0">
+          <input type="range" id="latRange" min="0" max="600" step="5" value="0">
           <p class="hint-s">녹음한 소리가 박자보다 늦게 들리면 값을 올리고, 빠르게 들리면 내려 보세요. 블루투스 이어폰은 보통 150~300ms가 필요해요.
             <button type="button" class="link" id="latAuto">자동으로 돌리기</button></p>
           <label class="check"><input type="checkbox" id="autoGain" checked> 작게 녹음된 소리는 자동으로 키우기</label>
@@ -433,6 +441,20 @@
   </div>
 </div>
 
+<!-- 이어폰 박자 보정 -->
+<div class="modal" id="calModal" hidden>
+  <div class="sheet narrow" role="dialog" aria-modal="true" aria-labelledby="calTitle">
+    <div class="sheet-h"><h2 id="calTitle">🎧 이어폰 박자 보정</h2><button type="button" class="ghost sm" id="calClose" aria-label="닫기">✕</button></div>
+    <p class="hint-s">블루투스 이어폰은 소리가 조금 늦게 들려서, 들리는 박자에 맞춰 녹음하면 층이 뒤로 밀려요. 얼마나 늦는지 한 번 재 두면 앱이 알아서 당겨 맞춰요. 지금 값: <b id="calCur" class="num"></b></p>
+    <p id="calMsg"></p>
+    <button type="button" class="caltap" id="calTap" disabled>👆 틱!</button>
+    <div class="sheet-btns">
+      <button type="button" class="btn small" id="calReset">자동으로 돌리기</button>
+      <button type="button" class="btn small primary" id="calStart">▶ 시작</button>
+    </div>
+  </div>
+</div>
+
 <!-- 처음 사용 안내 -->
 <div class="modal" id="guideModal" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
@@ -456,8 +478,8 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/pitch.js?v=14"></script>
-<script src="js/sounds.js?v=14"></script>
-<script src="js/app.js?v=14"></script>
+<script src="js/pitch.js?v=15"></script>
+<script src="js/sounds.js?v=15"></script>
+<script src="js/app.js?v=15"></script>
 </body>
 </html>

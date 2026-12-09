@@ -316,3 +316,11 @@ body:not(.lvl-easy) .easy-only { display: none !important; }
 .edgrp > .lbl-inline { width: 3.2em; flex: none; }
 .edgain { min-width: 3.4em; text-align: center; font-size: .85rem; color: var(--muted); }
 .tk-wave { cursor: pointer; }
+
+/* 마이크·이어폰 줄 */
+.microw { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.microw select { max-width: min(100%, 240px); }
+.microw .hint-s { flex-basis: 100%; margin: 0; }
+.caltap { width: 100%; min-height: 120px; font-size: 28px; font-weight: 700; border-radius: 16px; border: 2px solid var(--line); background: var(--surface-2, var(--surface)); color: inherit; touch-action: manipulation; user-select: none; transition: transform .06s; }
+.caltap.hit { transform: scale(.96); border-color: currentColor; }
+.caltap:disabled { opacity: .45; }
