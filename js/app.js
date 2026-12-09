@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '9 (2026-12-09)';
+const APP_VER = '10 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -970,6 +970,7 @@ function drawGhost(frac, recording) {
 
 function renderTracks() {
   const box = $('#tracks'), n = S.tracks.length;
+  scheduleSave();
   layoutGhost();
   renderMission();
   $('#layerCount').textContent = n;
@@ -1285,8 +1286,8 @@ $('#tracks').addEventListener('click', e => {
 $('#tracks').addEventListener('input', e => {
   const el = e.target, card = el.closest('.track'); if (!card) return;
   const tr = S.tracks.find(t => t.id === +card.dataset.id); if (!tr) return;
-  if (el.dataset.act === 'vol') { tr.vol = +el.value; applyGains(); card.querySelector('.vpct').textContent = `${Math.round(tr.vol * 100)}%`; }
-  else if (el.classList.contains('tk-name')) { tr.name = el.value || `${card.querySelector('.tk-no').textContent}`; }
+  if (el.dataset.act === 'vol') { tr.vol = +el.value; applyGains(); card.querySelector('.vpct').textContent = `${Math.round(tr.vol * 100)}%`; scheduleSave(); }
+  else if (el.classList.contains('tk-name')) { tr.name = el.value || `${card.querySelector('.tk-no').textContent}`; scheduleSave(); }
 });
 $('#undoBtn').addEventListener('click', undo);
 $('#clearBtn').addEventListener('click', clearAll);
@@ -1524,6 +1525,13 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadCtl || reloaded) return;
     if (!S.tracks.length && !S.rec) { reloaded = true; location.reload(); }
+    else if (!S.rec) {
+      clearTimeout(saveT);
+      saveSession().then(ok => {
+        if (ok) { reloaded = true; location.reload(); }
+        else toast('새 버전이 나왔어요. 지금 작업을 저장한 뒤 앱을 다시 열면 바뀌어요');
+      });
+    }
     else toast('새 버전이 나왔어요. 지금 작업을 저장한 뒤 앱을 다시 열면 바뀌어요');
   });
 }
@@ -1545,6 +1553,100 @@ function applyCompact() {
 }
 $('#compactBtn').addEventListener('click', () => { S.compact = !S.compact; saveSettings(); applyCompact(); });
 
+// ================= 작업 자동 보관 (폰 안에 저장) =================
+// 층을 쌓거나 바꿀 때마다 이 기기의 저장 공간(IndexedDB)에 보관하고, 다음에 열면 그대로 불러와요.
+const DB = {
+  _db: null,
+  open() {
+    if (this._db) return this._db;
+    this._db = new Promise((ok, no) => {
+      const r = indexedDB.open('loopstation', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => no(r.error);
+    });
+    return this._db;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((ok, no) => {
+      const tx = db.transaction('kv', mode), st = tx.objectStore('kv');
+      const req = fn(st);
+      tx.oncomplete = () => ok(req && req.result);
+      tx.onerror = () => no(tx.error);
+      tx.onabort = () => no(tx.error);
+    });
+  },
+  get(k) { return this.run('readonly', st => st.get(k)); },
+  put(k, v) { return this.run('readwrite', st => st.put(v, k)); },
+  del(k) { return this.run('readwrite', st => st.delete(k)); },
+  keys() { return this.run('readonly', st => st.getAllKeys()); },
+};
+let restoring = true, saveT = 0, persistAsked = false;
+function scheduleSave() {
+  if (restoring) return;
+  clearTimeout(saveT);
+  saveT = setTimeout(saveSession, 700);
+}
+async function saveSession() {
+  try {
+    for (const tr of S.tracks) {
+      if (!tr._stored) { await DB.put('trk:' + tr.id, tr.data); tr._stored = true; }
+    }
+    const meta = {
+      v: 1, savedAt: Date.now(), nextId: S.nextId,
+      locked: S.locked ? { ...S.locked } : null,
+      tracks: S.tracks.map(t => ({ id: t.id, name: t.name, kind: t.kind, notes: t.notes, inst: t.inst, vol: t.vol, mute: t.mute, solo: t.solo, color: t.color })),
+    };
+    await DB.put('session', meta);
+    // 이제 안 쓰는 층 데이터 정리 (되돌리기로 살릴 수 있는 층은 남겨요)
+    const keep = new Set(S.tracks.map(t => 'trk:' + t.id));
+    S.undo.forEach(u => [u.tr, u.oldTr, u.newTr, ...(u.list || [])].forEach(t => { if (t) keep.add('trk:' + t.id); }));
+    const ks = await DB.keys();
+    for (const k of ks) if (String(k).startsWith('trk:') && !keep.has(k)) { await DB.del(k); }
+    S.undo.forEach(u => [u.tr, u.oldTr, u.newTr, ...(u.list || [])].forEach(t => { if (t && !keep.has('trk:' + t.id)) t._stored = false; }));
+    if (!persistAsked && S.tracks.length && navigator.storage && navigator.storage.persist) { persistAsked = true; navigator.storage.persist().catch(() => {}); }
+    return true;
+  } catch (e) { return false; /* 저장 공간을 못 쓰는 브라우저면 그냥 넘어가요 */ }
+}
+function resample(d, n) {
+  if (d.length === n) return d;
+  const out = new Float32Array(n), k = d.length / n;
+  for (let i = 0; i < n; i++) { const x = i * k, a = Math.floor(x), f = x - a; out[i] = (d[a] || 0) * (1 - f) + (d[(a + 1) % d.length] || 0) * f; }
+  return out;
+}
+async function restoreSession() {
+  try {
+    const meta = await DB.get('session');
+    if (!meta || !meta.tracks || !meta.tracks.length || !meta.locked) return;
+    await ensureAudio();
+    let P = meta.locked;
+    if (P.sr !== ctx.sampleRate) {               // 이어폰을 바꾸면 기기 샘플레이트가 달라질 수 있어요
+      const sr = ctx.sampleRate, Ls = Math.round(P.Ld * sr), Ld = Ls / sr;
+      P = { ...P, sr, Ls, Ld, beat: Ld / (P.bars * 4) };
+    }
+    S.locked = P;
+    let n = 0;
+    for (const m of meta.tracks) {
+      let data = await DB.get('trk:' + m.id);
+      if (!data) continue;
+      const fresh = data.length !== P.Ls;
+      data = resample(data, P.Ls);
+      const tr = makeTrack({ name: m.name, kind: m.kind, data, notes: m.notes, inst: m.inst });
+      Object.assign(tr, { id: m.id, color: m.color, vol: m.vol, mute: m.mute, solo: m.solo, _stored: !fresh });
+      tr.onsets = m.notes ? m.notes.map(x => ({ t: x.t, s: Math.min(1, x.v) })) : detectOnsets(data, P.sr);
+      tr.gain = ctx.createGain(); tr.gain.gain.value = 0; tr.gain.connect(master);
+      S.tracks.push(tr); n++;
+    }
+    S.nextId = Math.max(meta.nextId || 1, ...S.tracks.map(t => t.id + 1));
+    if (!n) { S.locked = null; return; }
+    applyGains(); renderSetup(); renderTracks(); renderDeck();
+    const when = new Date(meta.savedAt), pad = v => String(v).padStart(2, '0');
+    toast(`지난번(${when.getMonth() + 1}/${when.getDate()} ${pad(when.getHours())}:${pad(when.getMinutes())})에 쌓던 ${n}개 층을 불러왔어요. ▶ 재생을 눌러 이어서 하세요`);
+  } catch (e) { /* 불러오지 못하면 새로 시작해요 */ }
+  finally { restoring = false; scheduleSave(); }
+}
+
 // 처음 아무 데나 터치하면 소리 엔진을 미리 깨워 둬서 첫 건반이 늦지 않게 해요
 document.addEventListener('pointerdown', () => { ensureAudio(); }, { once: true, capture: true });
 function showLatency() {
@@ -1564,6 +1666,7 @@ applyOutVol(); applyCompact();
 applyLevel();
 renderDeck(); renderTracks(); renderLib(); renderLat();
 if (!store.get('loopst-guided2', false)) $('#guideModal').hidden = false;
+restoreSession();
 
 // 테스트용 내부 접근 (화면에는 영향 없음)
 window.__ls = { S, T, KB, kbOn, kbOff, plan, lock, ensureAudio, makeTrack, addTrack, libAdd, openHum, finishRecord, get ctx() { return ctx; }, get H() { return H; } };
