@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '12 (2026-12-09)';
+const APP_VER = '13 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -37,7 +37,8 @@ const T = { playing: false, loopStart: 0, lastLoop: 0, tourAt: -1 };
 const M = { next: 0 };
 let preview = null;
 
-async function ensureAudio() {
+// 소리 엔진 만들기 (터치 없이도 만들 수는 있어요. 소리는 터치한 뒤부터 나요)
+function initAudio() {
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     ctx = new AC({ latencyHint: 'interactive' });
@@ -50,7 +51,14 @@ async function ensureAudio() {
     kbOut = ctx.createGain(); kbOut.gain.value = 0.8 * S.kbVol * S.masterVol; kbOut.connect(ctx.destination);
     setTimeout(showLatency, 300);
   }
-  if (ctx.state !== 'running') { try { await ctx.resume(); } catch (e) { /* 다음 터치 때 다시 */ } }
+  return ctx;
+}
+async function ensureAudio() {
+  initAudio();
+  // 폰에서는 터치 전에 깨우면 영원히 기다릴 수 있어서, 잠깐만 기다리고 넘어가요
+  if (ctx.state !== 'running') {
+    try { await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 400))]); } catch (e) { /* 다음 터치 때 다시 */ }
+  }
   return ctx;
 }
 function autoLatMs() {
@@ -1759,7 +1767,7 @@ let restoring = true, saveT = 0, persistAsked = false;
 function scheduleSave() {
   if (restoring) return;
   clearTimeout(saveT);
-  saveT = setTimeout(saveSession, 700);
+  saveT = setTimeout(() => { saveT = 0; saveSession(); }, 500);
 }
 async function saveSession() {
   try {
@@ -1772,6 +1780,7 @@ async function saveSession() {
       tracks: S.tracks.map(t => ({ id: t.id, name: t.name, kind: t.kind, notes: t.notes, inst: t.inst, vol: t.vol, mute: t.mute, solo: t.solo, color: t.color })),
     };
     await DB.put('session', meta);
+    showSaved(meta.savedAt, S.tracks.length);
     // 이제 안 쓰는 층 데이터 정리 (되돌리기로 살릴 수 있는 층은 남겨요)
     const keep = new Set(S.tracks.map(t => 'trk:' + t.id));
     S.undo.forEach(u => [u.tr, u.oldTr, u.newTr, ...(u.list || [])].forEach(t => { if (t) keep.add('trk:' + t.id); }));
@@ -1782,6 +1791,16 @@ async function saveSession() {
     return true;
   } catch (e) { return false; /* 저장 공간을 못 쓰는 브라우저면 그냥 넘어가요 */ }
 }
+function showSaved(t, n) {
+  const el = $('#savedAt'); if (!el) return;
+  if (!n) { el.textContent = ''; return; }
+  const d = new Date(t), pad = v => String(v).padStart(2, '0');
+  el.textContent = `💾 자동 보관됨 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+// 앱을 내리거나 닫을 때는 바로 저장해요
+function flushSave() { if (restoring) return; if (saveT) { clearTimeout(saveT); saveT = 0; saveSession(); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+window.addEventListener('pagehide', flushSave);
 function resample(d, n) {
   if (d.length === n) return d;
   const out = new Float32Array(n), k = d.length / n;
@@ -1792,7 +1811,7 @@ async function restoreSession() {
   try {
     const meta = await DB.get('session');
     if (!meta || !meta.tracks || !meta.tracks.length || !meta.locked) return;
-    await ensureAudio();
+    initAudio();
     let P = meta.locked;
     if (P.sr !== ctx.sampleRate) {               // 이어폰을 바꾸면 기기 샘플레이트가 달라질 수 있어요
       const sr = ctx.sampleRate, Ls = Math.round(P.Ld * sr), Ld = Ls / sr;
@@ -1814,6 +1833,7 @@ async function restoreSession() {
     S.nextId = Math.max(meta.nextId || 1, ...S.tracks.map(t => t.id + 1));
     if (!n) { S.locked = null; return; }
     applyGains(); renderSetup(); renderTracks(); renderDeck();
+    showSaved(meta.savedAt, n);
     const when = new Date(meta.savedAt), pad = v => String(v).padStart(2, '0');
     toast(`지난번(${when.getMonth() + 1}/${when.getDate()} ${pad(when.getHours())}:${pad(when.getMinutes())})에 쌓던 ${n}개 층을 불러왔어요. ▶ 재생을 눌러 이어서 하세요`);
   } catch (e) { /* 불러오지 못하면 새로 시작해요 */ }

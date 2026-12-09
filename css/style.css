@@ -304,3 +304,5 @@ body:not(.lvl-easy) .easy-only { display: none !important; }
 .impwave { display: block; width: 100%; height: 90px; touch-action: none; cursor: pointer; }
 .imp-tempo { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
 .imp-tempo b { color: var(--accent); }
+
+.savedat { font: 500 .72rem var(--f-body); color: var(--ok); margin-left: 6px; vertical-align: middle; }
