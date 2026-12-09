@@ -14,7 +14,7 @@ const KEYS = ['C', 'C#', 'D', 'E♭', 'E', 'F', 'F#', 'G', 'A♭', 'A', 'B♭', 
 const KEY_KO = ['도', '도#', '레', '미♭', '미', '파', '파#', '솔', '라♭', '라', '시♭', '시'];
 const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
 const KIND = { mic: '🎤 녹음', lib: '🥁 소리 모음집', hum: '🎵 허밍 악기', file: '📁 파일', keys: '🎹 건반' };
-const APP_VER = '15 (2026-12-09)';
+const APP_VER = '16 (2026-12-09)';
 
 const saved = store.get('loopst-settings', {});
 const S = {
@@ -414,6 +414,7 @@ async function beginRecord(kind, replaceIdx = null) {
   if (S.rec) { cancelRecord(); return; }
   await ensureAudio();
   if (kind !== 'keys' && !(await ensureMic())) return;
+  if (kind === 'hum') Pitch.preload();                   // 녹음하는 동안 음높이 AI를 미리 불러 둬요
   closeReview();
   if (S.tour) endTour(false);
   stopPreview();
@@ -1161,16 +1162,22 @@ $('#edClose').addEventListener('click', () => closeEditor(true));
 
 // ================= 허밍 → 악기 =================
 let H = null;
-function openHum({ data, fromRec = false, srcTrack = null }) {
+async function openHum({ data, fromRec = false, srcTrack = null }) {
   const P = S.locked;
-  const t0 = performance.now();
-  const an = Pitch.track(data, P.sr);
-  H = { data, an, fromRec, srcTrack, inst: S.lastInst, octAdj: 0, notes: [], rendered: null, ms: performance.now() - t0 };
+  const me = H = { data, an: null, fromRec, srcTrack, inst: S.lastInst, octAdj: 0, autoOct: 0, notes: [], rendered: null };
   $('#optSnap').checked = true; $('#optQuant').checked = true;
   $('#optKeep').checked = false;
   $('#keepVoiceRow').lastChild.textContent = srcTrack ? ' 원래 목소리 층도 남기기' : ' 내 목소리 층도 같이 남기기';
   renderInstChips();
+  $('#humAdd').disabled = true; $('#humPreview').disabled = true;
+  $('#humInfo').textContent = Pitch.aiReady ? '🤖 AI가 음을 듣는 중… 0%' : '🤖 음높이 AI를 불러오는 중… (처음 한 번만 조금 걸려요)';
   $('#humModal').hidden = false;
+  const cv = $('#roll'); cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+  const an = await Pitch.analyze(data, P.sr, {
+    onProgress: f => { if (H === me) $('#humInfo').textContent = `🤖 AI가 음을 듣는 중… ${Math.round(f * 100)}%`; },
+  });
+  if (H !== me) return;                                   // 기다리는 동안 창을 닫았어요
+  me.an = an;
   rebuildHum();
 }
 function humBase() {
@@ -1178,7 +1185,9 @@ function humBase() {
   return Pitch.notes(H.an, { snap: $('#optSnap').checked, keyRoot: S.key, minor: S.minor, quant: $('#optQuant').checked, step: P.beat / 4, loopDur: P.Ld });
 }
 function rebuildHum() {
+  if (!H || !H.an) return;
   const base = humBase();
+  H.tune = base.tune;
   const inst = Synth.HUM_INSTS.find(i => i.id === H.inst);
   let shift = 0;
   if (base.length) {
@@ -1192,7 +1201,9 @@ function rebuildHum() {
   $('#octOut').textContent = H.octAdj ? `${sign}${H.octAdj}` : '자동';
   if (base.length) {
     const names = H.notes.slice(0, 8).map(n => NOTE_KO[mod(n.m, 12)]).join(' ');
-    $('#humInfo').textContent = `음표 ${base.length}개를 찾았어요: ${names}${H.notes.length > 8 ? ' …' : ''}. 악기를 바꿔 가며 미리 들어 보세요.`;
+    const how = H.an.src === 'ai' ? '🤖 AI로 ' : '';
+    const k = base.key && !base.key.mine ? ` 부른 음들이 ${NOTE_KO[base.key.root]} ${base.key.minor ? '단조' : '장조'}에 더 잘 맞아서 그 음계로 맞췄어요.` : '';
+    $('#humInfo').textContent = `${how}음표 ${base.length}개를 찾았어요: ${names}${H.notes.length > 8 ? ' …' : ''}.${k} 악기를 바꿔 가며 미리 들어 보세요.`;
   } else {
     $('#humInfo').textContent = '음을 찾지 못했어요. "음~" 또는 "루~" 하고 또렷하게, 조금 크게 흥얼거려 다시 녹음해 보세요.';
   }
@@ -1251,8 +1262,9 @@ function drawRoll() {
   const g = cv.getContext('2d'); g.scale(dpr, dpr);
   const css = getComputedStyle(document.documentElement);
   const col = k => css.getPropertyValue(k).trim();
-  const P = S.locked, shift = 12 * (H.autoOct + H.octAdj);
-  const curve = H.an.frames.map(f => ({ t: f.t, m: isNaN(f.m) || f.c < 0.75 ? NaN : f.m + shift }));
+  if (!H || !H.an) return;
+  const P = S.locked, shift = 12 * (H.autoOct + H.octAdj) - (H.tune || 0), vth = H.an.vth || 0.75;
+  const curve = H.an.frames.map(f => ({ t: f.t, m: isNaN(f.m) || f.c < vth ? NaN : f.m + shift }));
   const vals = H.notes.length ? H.notes.map(n => n.m) : curve.filter(c => !isNaN(c.m)).map(c => c.m);
   const lo = vals.length ? Math.floor(Math.min(...vals)) - 3 : 55;
   const hi = vals.length ? Math.ceil(Math.max(...vals)) + 3 : 79;
